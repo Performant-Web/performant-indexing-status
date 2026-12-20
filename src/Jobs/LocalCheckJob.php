@@ -74,8 +74,11 @@ final class LocalCheckJob {
 			'answered' => (bool) $state['answered'],
 			'error'    => (string) $state['error'],
 		);
+
+		$cut = false;
 		foreach ( $rows as $row ) {
 			if ( Jobs::time_left( self::NAME ) <= 0.0 ) {
+				$cut = true;
 				break;
 			}
 			$stored          = self::check_row( $row, $fetcher );
@@ -89,12 +92,11 @@ final class LocalCheckJob {
 		$state['answered'] = self::$seen['answered'];
 		$state['error']    = self::$seen['error'];
 
-		$finished = count( $rows ) < self::BATCH;
-		if ( $finished ) {
+		// A batch cut by the time limit is never the last: the next one starts after the cursor.
+		$finished = ! $cut && count( $rows ) < self::BATCH;
+		// A cancel that landed during this batch is summarised by Checks::cancel(), not here.
+		if ( $finished && ! Jobs::status( self::NAME )['cancelled'] ) {
 			self::finish( $state, false );
-		} elseif ( Jobs::status( self::NAME )['cancelled'] ) {
-			// Cancelled while this batch ran: summarise what was checked.
-			self::finish( $state, true );
 		}
 		return array(
 			'state'    => $state,
@@ -213,17 +215,27 @@ final class LocalCheckJob {
 	}
 
 	/**
+	 * The one "Cancelled:" summary of a cancelled run (SPEC F2), from the job's state; [] counts 0 pages.
+	 *
+	 * @param array<string, mixed> $state The local check's state, or [] when it had not started.
+	 */
+	public static function summarise_cancelled( array $state ): void {
+		self::finish( $state, true );
+	}
+
+	/**
 	 * The summary entry and the run state.
 	 *
 	 * @param array<string, mixed> $state     The final state.
 	 * @param bool                 $cancelled Whether the run was cancelled.
 	 */
 	private static function finish( array $state, bool $cancelled ): void {
-		$counts  = (array) $state['counts'];
+		$counts  = (array) ( $state['counts'] ?? array() );
+		$done    = (int) ( $state['done'] ?? 0 );
 		$yes     = (int) ( $counts['indexable'] ?? 0 );
 		$failed  = (int) ( $counts['failed'] ?? 0 );
-		$no      = (int) $state['done'] - $yes - $failed;
-		$message = sprintf( 'Checked %d pages: %d can be indexed, %d can\'t, %d could not be checked', (int) $state['done'], $yes, max( 0, $no ), $failed );
+		$no      = $done - $yes - $failed;
+		$message = sprintf( 'Checked %d pages: %d can be indexed, %d can\'t, %d could not be checked', $done, $yes, max( 0, $no ), $failed );
 		Events::record( 'check', 'ok', ( $cancelled ? 'Cancelled: ' : '' ) . $message, $counts );
 		if ( $cancelled ) {
 			return;

@@ -43,8 +43,15 @@ final class Checks {
 	 * Stop the check. Rows already checked keep their results.
 	 */
 	public static function cancel(): void {
+		$phase = self::phase();
+		// Before the cancel: in the inventory phase the stored local_check state is the last run's.
+		$state = 'local' === $phase ? Jobs::state( 'local_check' ) : array();
 		foreach ( array_keys( self::LOCAL_JOBS ) as $job ) {
 			Jobs::cancel( $job );
+		}
+		if ( null !== $phase ) {
+			// The one writer of a cancelled run's summary, whether the cancel lands mid-batch or between (SPEC F2).
+			LocalCheckJob::summarise_cancelled( $state );
 		}
 	}
 

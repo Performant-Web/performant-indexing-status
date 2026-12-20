@@ -144,6 +144,16 @@ final class Jobs {
 	}
 
 	/**
+	 * A job's stored state, read-only; [] when none.
+	 *
+	 * @param string $name Job name.
+	 * @return array<string, mixed>
+	 */
+	public static function state( string $name ): array {
+		return (array) self::load( $name )['state'];
+	}
+
+	/**
 	 * Stop a job. Its state stays, so finished work keeps its results (SPEC F8).
 	 *
 	 * @param string $name Job name.
