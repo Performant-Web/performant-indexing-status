@@ -47,6 +47,8 @@ final class Plugin {
 			)
 		);
 
+		add_action( Jobs\Drain::HOOK, array( Jobs\Drain::class, 'run' ) );
+
 		/**
 		 * Fires once the plugin has booted.
 		 */

@@ -59,6 +59,8 @@ final class Lifecycle {
 		if ( self::create_tables() ) {
 			Urls::ensure_home_row();
 		}
+		// Reactivation brings the drain back when it was on (SPEC §14); a first activation schedules nothing.
+		Jobs\Drain::ensure_scheduled();
 	}
 
 	/**

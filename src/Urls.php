@@ -353,7 +353,7 @@ final class Urls {
 							'object_id'      => $post->ID,
 							'modified'       => $fields['modified'],
 							'local_status'   => '' !== $post->post_password ? 'password' : 'new',
-						)
+						) + self::recheck_fields()
 					);
 				}
 				return;
