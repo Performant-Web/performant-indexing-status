@@ -22,3 +22,4 @@ Tools → Indexing Status shows a status header and a table of your pages, with 
 * Tools → Indexing Status: the status header, Check now with progress and Cancel, and the Pages tab (filters, search, sort by check time).
 * A background job every 5 minutes re-checks pages that changed since the last check, once a check has run or IndexNow is on, and removes the rows of deleted pages and keeps the table within its cap.
 * Activation creates and checks the URL table (one per site on multisite); uninstall removes the plugin's options, transients, scheduled events and table (the table stays when "Keep data" is ticked; the Google key is always removed).
+* A check cut short by its time limit carries on with the rows it had not reached; a cancelled check writes one "Cancelled:" summary to the event log.

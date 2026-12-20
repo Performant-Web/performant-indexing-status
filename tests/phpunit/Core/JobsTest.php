@@ -192,4 +192,18 @@ class JobsTest extends WP_UnitTestCase {
 		Jobs::run_batch( 't' );
 		$this->assertFalse( Jobs::status( 't' )['running'] );
 	}
+
+	/**
+	 * Jobs::state() reads the stored state of a running and a cancelled job, [] for an unknown one.
+	 */
+	public function test_state_is_read_only_and_survives_cancel(): void {
+		$this->register_counter();
+		Jobs::start( 't', array( 'n' => 0 ) );
+		$this->assertSame( array( 'n' => 0 ), Jobs::state( 't' ) );
+		Jobs::run_batch( 't' );
+		$this->assertSame( array( 'n' => 1 ), Jobs::state( 't' ) );
+		Jobs::cancel( 't' );
+		$this->assertSame( array( 'n' => 1 ), Jobs::state( 't' ) );
+		$this->assertSame( array(), Jobs::state( 'no_such_job_' . wp_rand() ) );
+	}
 }

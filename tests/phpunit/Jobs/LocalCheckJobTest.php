@@ -261,4 +261,55 @@ class LocalCheckJobTest extends WP_UnitTestCase {
 		$this->assertSame( 'new', $this->stored( $ids[11] )['local_status'] );
 		$this->assertArrayNotHasKey( 'last_check', Status::state() );
 	}
+
+	/**
+	 * Set the running batch's deadline to now, so time_left() is 0 from here (no sleep).
+	 */
+	private static function expire_batch(): void {
+		$deadlines = new \ReflectionProperty( Jobs::class, 'deadlines' );
+		$deadlines->setAccessible( true );
+		$deadlines->setValue( null, array( 'local_check' => 0.0 ) );
+	}
+
+	public function test_time_limit_in_a_short_last_batch_does_not_end_the_run(): void {
+		$ids = array();
+		for ( $n = 1; $n <= 7; $n++ ) {
+			$ids[ $n ] = $this->row( $n );
+		}
+		$checked = 0;
+		$expire  = function () use ( &$checked ) {
+			if ( 3 === ++$checked ) {
+				self::expire_batch();
+			}
+		};
+		add_action( 'perfindex_url_checked', $expire );
+		Jobs::start( 'local_check' );
+
+		$this->assertTrue( Jobs::run_batch( 'local_check' ), 'The cut batch is not the last.' );
+		$this->assertSame( $ids[3], (int) Jobs::state( 'local_check' )['cursor'] );
+		$this->assertSame( 'indexable', $this->stored( $ids[3] )['local_status'] );
+		$this->assertSame( 'new', $this->stored( $ids[4] )['local_status'] );
+		$this->assertSame( array(), Events::recent( 'check' ) );
+		$this->assertArrayNotHasKey( 'last_check', Status::state() );
+
+		remove_action( 'perfindex_url_checked', $expire );
+		$this->assertFalse( Jobs::run_batch( 'local_check' ) );
+		foreach ( $ids as $id ) {
+			$this->assertSame( 'indexable', $this->stored( $id )['local_status'] );
+		}
+		$summary = Events::recent( 'check' );
+		$this->assertCount( 1, $summary );
+		$this->assertStringStartsWith( 'Checked 7 pages', $summary[0]['message'] );
+		$this->assertNotEmpty( Status::state()['last_check'] );
+	}
+
+	public function test_a_batch_with_no_time_left_checks_nothing_and_is_not_finished(): void {
+		$id = $this->row( 1 );
+		Jobs::start( 'local_check' );
+		$result = LocalCheckJob::batch( array() ); // No batch running: time_left() is 0.
+		$this->assertFalse( $result['done'] );
+		$this->assertSame( 0, $result['state']['done'] );
+		$this->assertSame( 'new', $this->stored( $id )['local_status'] );
+		$this->assertSame( array(), Events::recent( 'check' ) );
+	}
 }

@@ -7,6 +7,7 @@
 
 namespace Performant\IndexingStatus\Tests\Jobs;
 
+use Performant\IndexingStatus\Core\Events;
 use Performant\IndexingStatus\Core\Jobs;
 use Performant\IndexingStatus\Jobs\Checks;
 use Performant\IndexingStatus\Jobs\Drain;
@@ -29,6 +30,7 @@ class ChecksTest extends WP_UnitTestCase {
 		Lifecycle::create_tables();
 		global $wpdb;
 		$wpdb->query( 'DELETE FROM ' . Lifecycle::table() );
+		$wpdb->query( 'DELETE FROM ' . Lifecycle::log_table() );
 		delete_option( Status::STATE_OPTION );
 		delete_option( Jobs::OPTION . 'inventory' );
 		delete_option( Jobs::OPTION . 'local_check' );
@@ -83,17 +85,79 @@ class ChecksTest extends WP_UnitTestCase {
 		$this->assertSame( 'green', Status::header()['colour'] );
 	}
 
+	/**
+	 * The check run's summary entries, oldest first.
+	 *
+	 * @return string[]
+	 */
+	private static function summaries(): array {
+		return array_reverse( array_column( Events::recent( 'check' ), 'message' ) );
+	}
+
+	private function checked_count(): int {
+		global $wpdb;
+		return (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Lifecycle::table() . ' WHERE local_checked IS NOT NULL' );
+	}
+
+	public function test_cancel_between_batches_writes_one_cancelled_summary(): void {
+		self::factory()->post->create_many( 22 );
+		Checks::start_local();
+		$this->run_until_idle( fn() => $this->checked_count() > 0 );
+		global $wpdb;
+		$this->assertGreaterThan( 10, (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Lifecycle::table() . ' WHERE gone = 0' ) );
+		$this->assertSame( 10, $this->checked_count() );
+
+		Checks::cancel();
+		Jobs::run_batch( 'local_check' );
+		$summaries = self::summaries();
+		$this->assertCount( 1, $summaries );
+		$this->assertStringStartsWith( 'Cancelled: Checked 10 pages', $summaries[0] );
+		$this->assertArrayNotHasKey( 'last_check', Status::state() );
+	}
+
+	public function test_cancel_in_the_inventory_phase_writes_one_summary_of_0_pages(): void {
+		Checks::start_local();
+		$this->run_until_idle();
+		$this->assertCount( 1, self::summaries() );
+		$this->assertGreaterThan( 0, (int) Jobs::state( 'local_check' )['done'] );
+		global $wpdb;
+		$wpdb->query( 'DELETE FROM ' . Lifecycle::log_table() );
+
+		Checks::start_local(); // The last run's local_check state stays stored; it must not be counted.
+		$this->assertSame( 'inventory', Checks::progress()['phase'] );
+		Checks::cancel();
+		$summaries = self::summaries();
+		$this->assertCount( 1, $summaries );
+		$this->assertStringStartsWith( 'Cancelled: Checked 0 pages', $summaries[0] );
+	}
+
+	public function test_a_cancel_landing_mid_batch_writes_only_the_cancelled_summary(): void {
+		Checks::start_local();
+		$i = 0;
+		while ( $i++ < 20 && ! Jobs::status( 'local_check' )['running'] ) {
+			Jobs::run_batch( 'inventory' );
+		}
+		$cancel = static function () {
+			remove_all_actions( 'perfindex_url_checked' );
+			Checks::cancel();
+		};
+		add_action( 'perfindex_url_checked', $cancel );
+		Jobs::run_batch( 'local_check' ); // The short last batch: it would finish the run.
+		$summaries = self::summaries();
+		$this->assertCount( 1, $summaries );
+		$this->assertStringStartsWith( 'Cancelled: Checked 0 pages', $summaries[0] );
+		$this->assertArrayNotHasKey( 'last_check', Status::state() );
+		$this->assertGreaterThan( 0, $this->checked_count(), 'Rows the batch finished keep their results.' );
+	}
+
 	public function test_cancel_keeps_the_results_of_finished_rows(): void {
 		Checks::start_local();
-		global $wpdb;
-		$this->run_until_idle(
-			static function () use ( $wpdb ) {
-				return (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Lifecycle::table() . ' WHERE local_checked IS NOT NULL' ) > 0;
-			}
-		);
-		$checked = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Lifecycle::table() . ' WHERE local_checked IS NOT NULL' );
+		$this->run_until_idle( fn() => $this->checked_count() > 0 );
+		$checked = $this->checked_count();
+		$this->assertGreaterThan( 0, $checked );
 		Checks::cancel();
 		$this->assertNull( Checks::running() );
-		$this->assertSame( $checked, (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Lifecycle::table() . ' WHERE local_checked IS NOT NULL' ) );
+		$this->assertFalse( Jobs::run_batch( 'local_check' ) );
+		$this->assertSame( $checked, $this->checked_count() );
 	}
 }
