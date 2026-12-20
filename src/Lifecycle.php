@@ -20,6 +20,7 @@ final class Lifecycle {
 	const VERSION_OPTION = 'perfindex_db_version';
 	const KEEP_OPTION    = 'perfindex_keep_data';
 	const TABLE          = 'perfindex_urls';
+	const LOG_TABLE      = 'perfindex_log';
 
 	/**
 	 * Everything uninstall deletes, by kind. Later components add theirs here (SPEC §9's storage table).
@@ -92,8 +93,11 @@ final class Lifecycle {
 		// The error goes to the status header, not to the screen or debug.log (STANDARDS N1).
 		$suppressed = $wpdb->suppress_errors( true );
 		dbDelta( self::schema() );
-		$error = (string) $wpdb->last_error;
-		$error = self::verify( $error );
+		$error = self::verify( self::table(), self::schema(), (string) $wpdb->last_error );
+		if ( '' === $error ) {
+			dbDelta( self::log_schema() );
+			$error = self::verify( self::log_table(), self::log_schema(), (string) $wpdb->last_error );
+		}
 		$wpdb->suppress_errors( $suppressed );
 
 		if ( '' !== $error ) {
@@ -160,6 +164,14 @@ final class Lifecycle {
 	}
 
 	/**
+	 * The event log's table name on the current site (CORE C6).
+	 */
+	public static function log_table(): string {
+		global $wpdb;
+		return $wpdb->prefix . self::LOG_TABLE;
+	}
+
+	/**
 	 * Delete this site's options, transients and scheduled events, and drop the table unless kept.
 	 *
 	 * @param bool $keep_table Whether the URL rows stay.
@@ -175,8 +187,10 @@ final class Lifecycle {
 		}
 		self::unschedule();
 		if ( ! $keep_table ) {
-			$table = esc_sql( self::table() );
-			$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- our table's name.
+			foreach ( array( self::table(), self::log_table() ) as $name ) {
+				$table = esc_sql( $name );
+				$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- our table's name.
+			}
 		}
 	}
 
@@ -188,20 +202,41 @@ final class Lifecycle {
 	}
 
 	/**
-	 * What is wrong with the table after dbDelta, or '' when it has every column.
+	 * What is wrong with a table after dbDelta, or '' when it has every column.
 	 *
+	 * @param string $name     The table's name.
+	 * @param string $schema   The CREATE TABLE statement it came from.
 	 * @param string $db_error The database's last error from the create.
 	 */
-	private static function verify( string $db_error ): string {
+	private static function verify( string $name, string $schema, string $db_error ): string {
 		global $wpdb;
-		$table = esc_sql( self::table() );
+		$table = esc_sql( $name );
 		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) !== $table ) {
 			return '' !== $db_error ? $db_error : 'missing table: ' . $table;
 		}
 		$columns = $wpdb->get_col( "DESCRIBE {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- our table's name.
-		preg_match_all( '/^\s+([a-z_]+) [a-z]/m', self::schema(), $expected );
+		preg_match_all( '/^\s+([a-z_]+) [a-z]/m', $schema, $expected );
 		$missing = array_diff( $expected[1], $columns );
 		return array() === $missing ? '' : 'missing columns: ' . implode( ', ', $missing );
+	}
+
+	/**
+	 * The event log's table (CORE C6, SPEC §9).
+	 */
+	private static function log_schema(): string {
+		global $wpdb;
+		return 'CREATE TABLE ' . self::log_table() . " (
+	id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+	created datetime NOT NULL,
+	kind varchar(16) NOT NULL DEFAULT '',
+	result varchar(8) NOT NULL DEFAULT '',
+	code smallint(6) NULL,
+	message varchar(255) NOT NULL DEFAULT '',
+	data longtext NULL,
+	PRIMARY KEY  (id),
+	KEY kind (kind,id),
+	KEY created (created)
+) " . $wpdb->get_charset_collate() . ';';
 	}
 
 	/**

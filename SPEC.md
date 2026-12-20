@@ -351,7 +351,7 @@ Indexes: (`local_status`), (`google_reason`), (`object_type`, `object_id`), (`ob
 | Run state: whether a Check now has run, the total of public URLs, the last ping's code, the conditions behind the status header with their times | option `perfindex_state` (autoload off, one JSON object) | empty | yes |
 | Job progress and the drain's schedule | CORE C5 | none | yes |
 | URL rows | table `{prefix}perfindex_urls` | empty | yes unless "Keep data" |
-| Event log | CORE C6, 30 days, cap 1,000 | empty | yes unless "Keep data" |
+| Event log | table `{prefix}perfindex_log` (CORE C6), 30 days, cap 1,000 | empty | yes unless "Keep data" |
 | Keep data on uninstall | option `perfindex_keep_data` (autoload off) | off | yes |
 | Network cleaned (multisite only) | network option `perfindex_cleaned` | not set | yes |
 
