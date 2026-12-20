@@ -21,7 +21,7 @@ This plugin connects to these services only when you ask it to. Nothing is ever 
 
 = The site itself =
 
-Check now, and the background re-check after a post or term is saved, request your own public pages and robots.txt, without cookies, to read them the way a search engine would.
+Check now, and the background re-check after a post or term is saved, request your own public pages and your robots rules, without cookies, to read them the way a search engine would.
 
 = IndexNow (api.indexnow.org) =
 
