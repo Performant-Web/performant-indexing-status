@@ -56,7 +56,9 @@ final class Lifecycle {
 	 * Activation: the table for the current site only, network-wide or not (SPEC §11). No request, no event.
 	 */
 	public static function activate(): void {
-		self::create_tables();
+		if ( self::create_tables() ) {
+			Urls::ensure_home_row();
+		}
 	}
 
 	/**

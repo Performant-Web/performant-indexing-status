@@ -1,0 +1,433 @@
+<?php
+/**
+ * The URL rows and the hooks that keep them current between checks.
+ *
+ * @package Performant\IndexingStatus
+ */
+
+namespace Performant\IndexingStatus;
+
+use WP_Post;
+
+// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- our own table; rows change on every save, so nothing is cached.
+
+/**
+ * Stores one row per public URL and updates it on saves and deletes. No HTTP request, nothing scheduled (SPEC F1, §10).
+ */
+final class Urls {
+
+	const DEFAULT_MAX = 20000;
+
+	/**
+	 * Hook up the post and term hooks.
+	 */
+	public static function register(): void {
+		add_action( 'transition_post_status', array( self::class, 'on_transition' ), 10, 3 );
+		add_action( 'deleted_post', array( self::class, 'on_deleted_post' ) );
+		add_action( 'edited_term', array( self::class, 'on_edited_term' ), 10, 3 );
+		add_action( 'delete_term', array( self::class, 'on_delete_term' ), 10, 3 );
+	}
+
+	/**
+	 * Post types we track: viewable ones, not attachments, through the filter.
+	 *
+	 * @return string[]
+	 */
+	public static function post_types(): array {
+		$types = array_values( array_diff( array_filter( get_post_types(), 'is_post_type_viewable' ), array( 'attachment' ) ) );
+		/**
+		 * Filters the post types whose public URLs are tracked.
+		 *
+		 * @param string[] $types Post type names.
+		 */
+		return (array) apply_filters( 'perfindex_post_types', $types );
+	}
+
+	/**
+	 * Taxonomies we track: the viewable ones, through the filter.
+	 *
+	 * @return string[]
+	 */
+	public static function taxonomies(): array {
+		$taxonomies = array_values( array_filter( get_taxonomies(), 'is_taxonomy_viewable' ) );
+		/**
+		 * Filters the taxonomies whose term archives are tracked.
+		 *
+		 * @param string[] $taxonomies Taxonomy names.
+		 */
+		return (array) apply_filters( 'perfindex_taxonomies', $taxonomies );
+	}
+
+	/**
+	 * The most rows we keep (SPEC F1).
+	 */
+	public static function max(): int {
+		/**
+		 * Filters the cap on tracked URLs.
+		 *
+		 * @param int $max The cap; never below 1.
+		 */
+		return max( 1, (int) apply_filters( 'perfindex_max_urls', self::DEFAULT_MAX ) );
+	}
+
+	/**
+	 * The key of a URL: MD5 with scheme and host lower-cased and the fragment removed.
+	 *
+	 * @param string $url The URL as WordPress returns it.
+	 */
+	public static function hash( string $url ): string {
+		$url = (string) preg_replace( '/#.*$/', '', $url );
+		$url = (string) preg_replace_callback( '#^([a-z][a-z0-9+.-]*://[^/?]*)#i', static fn( $m ) => strtolower( $m[1] ), $url );
+		return md5( $url );
+	}
+
+	/**
+	 * Whether a post has (or should have) a row.
+	 *
+	 * @param WP_Post $post The post.
+	 */
+	public static function post_is_tracked( WP_Post $post ): bool {
+		if ( 'publish' !== $post->post_status || ! in_array( $post->post_type, self::post_types(), true ) ) {
+			return false;
+		}
+		$url = (string) get_permalink( $post );
+		/**
+		 * Filters whether a URL is left out of tracking.
+		 *
+		 * @param bool   $skip Whether to skip it.
+		 * @param string $url  The URL.
+		 */
+		return '' !== $url && ! apply_filters( 'perfindex_skip_url', false, $url );
+	}
+
+	/**
+	 * A row by id.
+	 *
+	 * @param int $id Row id.
+	 * @return array<string, mixed>|null
+	 */
+	public static function find( int $id ): ?array {
+		global $wpdb;
+		$table = esc_sql( Lifecycle::table() );
+		return $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$table} WHERE id = %d", $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	}
+
+	/**
+	 * A row by url hash.
+	 *
+	 * @param string $hash The hash.
+	 * @return array<string, mixed>|null
+	 */
+	public static function find_by_hash( string $hash ): ?array {
+		global $wpdb;
+		$table = esc_sql( Lifecycle::table() );
+		return $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$table} WHERE url_hash = %s", $hash ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	}
+
+	/**
+	 * A row by what it stands for.
+	 *
+	 * @param string $type Object type: post, term or home.
+	 * @param int    $id   Object id.
+	 * @return array<string, mixed>|null
+	 */
+	public static function find_by_object( string $type, int $id ): ?array {
+		global $wpdb;
+		$table = esc_sql( Lifecycle::table() );
+		return $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$table} WHERE object_type = %s AND object_id = %d ORDER BY id LIMIT 1", $type, $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	}
+
+	/**
+	 * Add a row; its id, or 0 on failure.
+	 *
+	 * @param array<string, mixed> $row Columns; defaults fill the rest.
+	 */
+	public static function insert( array $row ): int {
+		global $wpdb;
+		$defaults = array(
+			'object_subtype'    => '',
+			'object_id'         => 0,
+			'modified'          => self::now(),
+			'gone'              => 0,
+			'local_status'      => 'new',
+			'local_detail'      => '',
+			'indexnow_state'    => 'none',
+			'indexnow_attempts' => 0,
+			'recheck'           => 0,
+		);
+		$data     = array_merge( $defaults, $row, array( 'url_hash' => self::hash( (string) $row['url'] ) ) );
+		return false === $wpdb->insert( Lifecycle::table(), $data ) ? 0 : (int) $wpdb->insert_id;
+	}
+
+	/**
+	 * Change columns of a row.
+	 *
+	 * @param int                  $id     Row id.
+	 * @param array<string, mixed> $fields Columns to set.
+	 */
+	public static function update( int $id, array $fields ): void {
+		global $wpdb;
+		$wpdb->update( Lifecycle::table(), $fields, array( 'id' => $id ) );
+	}
+
+	/**
+	 * Mark a row gone: it is not checked or pinged any more.
+	 *
+	 * @param int $id Row id.
+	 */
+	public static function mark_gone( int $id ): void {
+		self::update(
+			$id,
+			array(
+				'gone'    => 1,
+				'recheck' => 0,
+			)
+		);
+	}
+
+	/**
+	 * How many rows are not gone.
+	 */
+	public static function count_tracked(): int {
+		global $wpdb;
+		$table = esc_sql( Lifecycle::table() );
+		return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE gone = 0" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	}
+
+	/**
+	 * The home row: created when missing, otherwise touched. Called on activation.
+	 */
+	public static function ensure_home_row(): void {
+		self::guard(
+			static function (): void {
+				self::sync_home_row();
+			}
+		);
+	}
+
+	/**
+	 * A post changed status or was saved.
+	 *
+	 * @param string  $new_status New status.
+	 * @param string  $old_status Old status.
+	 * @param WP_Post $post       The post.
+	 */
+	public static function on_transition( $new_status, $old_status, $post ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		if ( wp_is_post_revision( $post ) || ! Lifecycle::ensure_table() ) {
+			return;
+		}
+		self::guard(
+			static function () use ( $post ): void {
+				if ( self::is_front_page( $post->ID ) ) {
+					if ( 'publish' === $post->post_status ) {
+						self::sync_home_row();
+					}
+				} elseif ( self::post_is_tracked( $post ) ) {
+					self::track_post( $post );
+				} else {
+					$row = self::find_by_object( 'post', $post->ID );
+					if ( $row && ! (int) $row['gone'] ) {
+						self::mark_gone( (int) $row['id'] );
+					}
+				}
+			}
+		);
+	}
+
+	/**
+	 * A post was deleted for good.
+	 *
+	 * @param int $post_id Post id.
+	 */
+	public static function on_deleted_post( $post_id ): void {
+		if ( ! Lifecycle::ensure_table() ) {
+			return;
+		}
+		self::guard(
+			static function () use ( $post_id ): void {
+				$row = self::find_by_object( 'post', (int) $post_id );
+				if ( $row ) {
+					self::mark_gone( (int) $row['id'] );
+				}
+			}
+		);
+	}
+
+	/**
+	 * A term was edited: its row is marked changed. Rows for terms come from the inventory.
+	 *
+	 * @param int    $term_id  Term id.
+	 * @param int    $tt_id    Term taxonomy id.
+	 * @param string $taxonomy Taxonomy.
+	 */
+	public static function on_edited_term( $term_id, $tt_id, $taxonomy ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		if ( ! in_array( $taxonomy, self::taxonomies(), true ) || ! Lifecycle::ensure_table() ) {
+			return;
+		}
+		self::guard(
+			static function () use ( $term_id ): void {
+				$row = self::find_by_object( 'term', (int) $term_id );
+				if ( $row ) {
+					self::update( (int) $row['id'], array( 'modified' => self::now() ) + self::recheck_fields() );
+				}
+			}
+		);
+	}
+
+	/**
+	 * A term was deleted.
+	 *
+	 * @param mixed  $term     Term id.
+	 * @param int    $tt_id    Term taxonomy id.
+	 * @param string $taxonomy Taxonomy.
+	 */
+	public static function on_delete_term( $term, $tt_id, $taxonomy ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		if ( ! in_array( $taxonomy, self::taxonomies(), true ) || ! Lifecycle::ensure_table() ) {
+			return;
+		}
+		self::guard(
+			static function () use ( $term ): void {
+				$row = self::find_by_object( 'term', (int) $term );
+				if ( $row ) {
+					self::mark_gone( (int) $row['id'] );
+				}
+			}
+		);
+	}
+
+	/**
+	 * Keep or create the row of a tracked post, following a permalink change.
+	 *
+	 * @param WP_Post $post The tracked post.
+	 */
+	private static function track_post( WP_Post $post ): void {
+		$url  = (string) get_permalink( $post );
+		$hash = self::hash( $url );
+		$row  = self::find_by_object( 'post', $post->ID );
+		if ( $row && $row['url_hash'] !== $hash ) {
+			if ( ! (int) $row['gone'] ) {
+				self::mark_gone( (int) $row['id'] );
+			}
+			$row = null;
+		}
+		$fields = array(
+			'url'      => $url,
+			'modified' => $post->post_modified_gmt && '0000-00-00 00:00:00' !== $post->post_modified_gmt ? $post->post_modified_gmt : self::now(),
+		) + self::recheck_fields();
+
+		if ( ! $row ) {
+			$row = self::find_by_hash( $hash );
+			if ( ! $row ) {
+				if ( self::count_tracked() < self::max() ) {
+					self::insert(
+						array(
+							'url'            => $url,
+							'object_type'    => 'post',
+							'object_subtype' => $post->post_type,
+							'object_id'      => $post->ID,
+							'modified'       => $fields['modified'],
+							'local_status'   => '' !== $post->post_password ? 'password' : 'new',
+						)
+					);
+				}
+				return;
+			}
+			$fields += array(
+				'gone'           => 0,
+				'object_type'    => 'post',
+				'object_subtype' => $post->post_type,
+				'object_id'      => $post->ID,
+			);
+		}
+
+		if ( '' !== $post->post_password ) {
+			$fields['local_status'] = 'password';
+		} elseif ( 'password' === $row['local_status'] ) {
+			$fields['local_status'] = 'new';
+		}
+		if ( (int) $row['gone'] ) {
+			$fields['gone'] = 0;
+		}
+		self::update( (int) $row['id'], $fields );
+	}
+
+	/**
+	 * Create the home row or update it (the static front page counts as it).
+	 */
+	private static function sync_home_row(): void {
+		global $wpdb;
+		$front = self::front_page_id();
+		$table = esc_sql( Lifecycle::table() );
+		$row   = $wpdb->get_row( "SELECT * FROM {$table} WHERE object_type = 'home' ORDER BY id LIMIT 1", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		if ( ! $row ) {
+			self::insert(
+				array(
+					'url'         => home_url( '/' ),
+					'object_type' => 'home',
+					'object_id'   => $front,
+				)
+			);
+			return;
+		}
+		self::update(
+			(int) $row['id'],
+			array(
+				'object_id' => $front,
+				'modified'  => self::now(),
+				'gone'      => 0,
+			) + self::recheck_fields()
+		);
+	}
+
+	/**
+	 * The static front page's id, or 0 when the home page shows posts or the page is missing.
+	 */
+	private static function front_page_id(): int {
+		if ( 'page' !== get_option( 'show_on_front' ) ) {
+			return 0;
+		}
+		$id = (int) get_option( 'page_on_front' );
+		return $id && get_post( $id ) ? $id : 0;
+	}
+
+	/**
+	 * Whether a post is the static front page.
+	 *
+	 * @param int $post_id Post id.
+	 */
+	private static function is_front_page( int $post_id ): bool {
+		return 'page' === get_option( 'show_on_front' ) && (int) get_option( 'page_on_front' ) === $post_id;
+	}
+
+	/**
+	 * Columns that mark a row for another check, once a check has run or IndexNow is on (SPEC F2).
+	 *
+	 * @return array<string, int>
+	 */
+	private static function recheck_fields(): array {
+		$on = ! empty( Status::state()['check_ran'] ) || get_option( 'perfindex_indexnow_on' );
+		return $on ? array( 'recheck' => 1 ) : array();
+	}
+
+	/**
+	 * Run a hook's work so that a database error never reaches the save.
+	 *
+	 * @param callable $work The work.
+	 */
+	private static function guard( callable $work ): void {
+		global $wpdb;
+		$suppressed = $wpdb->suppress_errors( true );
+		try {
+			$work();
+		} finally {
+			$wpdb->suppress_errors( $suppressed );
+		}
+	}
+
+	/**
+	 * Now, UTC, as stored.
+	 */
+	private static function now(): string {
+		return gmdate( 'Y-m-d H:i:s' );
+	}
+}
