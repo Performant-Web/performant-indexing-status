@@ -15,6 +15,21 @@ Performant Indexing Status is in development and not yet released.
 
 Tools → Indexing Status shows a status header and a table of your pages, with a Check now button. Check now reads each public page the way a search engine would. It contacts only this site.
 
+== External services ==
+
+This plugin connects to these services only when you ask it to. Nothing is ever sent to us.
+
+= The site itself =
+
+Check now, and the background re-check after a post or term is saved, request your own public pages and your robots rules, without cookies, to read them the way a search engine would.
+
+= IndexNow (api.indexnow.org) =
+
+Only while you have IndexNow switched on: when a public page is published, updated or removed, the plugin sends one request to api.indexnow.org with your site's host name, your IndexNow key, the address of the key file on your site, and the public URLs that changed (up to 100 per request). IndexNow shares them with its participating search engines. Sending a URL tells the engines it changed; it does not get it indexed.
+
+IndexNow terms of use: https://www.indexnow.org/terms
+IndexNow privacy (operated by Microsoft): https://privacy.microsoft.com/privacystatement
+
 == Changelog ==
 
 = 0.1.0 =
@@ -22,4 +37,5 @@ Tools → Indexing Status shows a status header and a table of your pages, with 
 * Tools → Indexing Status: the status header, Check now with progress and Cancel, and the Pages tab (filters, search, sort by check time).
 * A background job every 5 minutes re-checks pages that changed since the last check, once a check has run or IndexNow is on, and removes the rows of deleted pages and keeps the table within its cap.
 * Activation creates and checks the URL table (one per site on multisite); uninstall removes the plugin's options, transients, scheduled events and table (the table stays when "Keep data" is ticked; the Google key is always removed).
+* IndexNow sending: one request to api.indexnow.org for up to 100 URLs, with a 10-second timeout; each row records the answer (Sent, failed with the reason, or waiting with retries after 10 minutes, 1 hour and 6 hours).
 * A check cut short by its time limit carries on with the rows it had not reached; a cancelled check writes one "Cancelled:" summary to the event log.
