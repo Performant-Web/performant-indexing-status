@@ -31,7 +31,11 @@ final class Screen {
 		if ( $has_table ) {
 			self::render_check_controls();
 			self::render_tabs();
-			( new PagesTable( self::query() ) )->render();
+			if ( 'indexnow' === self::tab() ) {
+				( new IndexNowTab( self::log_page() ) )->render();
+			} else {
+				( new PagesTable( self::query() ) )->render();
+			}
 		}
 		echo '</div>';
 	}
@@ -52,6 +56,22 @@ final class Screen {
 	}
 
 	/**
+	 * The tab asked for: pages or indexnow.
+	 */
+	public static function tab(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- reading the tab from the address of a read-only view.
+		return isset( $_GET['tab'] ) && 'indexnow' === $_GET['tab'] ? 'indexnow' : 'pages';
+	}
+
+	/**
+	 * The IndexNow log page asked for, from 1.
+	 */
+	private static function log_page(): int {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		return isset( $_GET['log_page'] ) && is_string( $_GET['log_page'] ) ? max( 1, (int) $_GET['log_page'] ) : 1;
+	}
+
+	/**
 	 * The Check now button, Cancel, and the progress region that screen.js fills.
 	 */
 	private static function render_check_controls(): void {
@@ -68,9 +88,22 @@ final class Screen {
 	}
 
 	/**
-	 * The tabs that exist: Pages only, for now.
+	 * The tabs that exist: Pages and IndexNow.
 	 */
 	private static function render_tabs(): void {
-		echo '<nav class="nav-tab-wrapper"><a class="nav-tab nav-tab-active" href="' . esc_url( add_query_arg( array( 'page' => Shell::SLUG, 'tab' => 'pages' ), admin_url( 'tools.php' ) ) ) . '">' . esc_html__( 'Pages', 'performant-indexing-status' ) . '</a></nav>'; // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing -- short.
+		$current = self::tab();
+		echo '<nav class="nav-tab-wrapper">';
+		foreach ( array(
+			'pages'    => __( 'Pages', 'performant-indexing-status' ),
+			'indexnow' => __( 'IndexNow', 'performant-indexing-status' ),
+		) as $slug => $label ) {
+			printf(
+				'<a class="nav-tab%1$s" href="%2$s">%3$s</a>',
+				$slug === $current ? ' nav-tab-active' : '',
+				esc_url( add_query_arg( array( 'page' => Shell::SLUG, 'tab' => $slug ), admin_url( 'tools.php' ) ) ), // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing -- short.
+				esc_html( $label )
+			);
+		}
+		echo '</nav>';
 	}
 }

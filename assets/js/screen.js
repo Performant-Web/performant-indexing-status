@@ -87,9 +87,9 @@
 	const NOTICE_KEY = 'perfindexNotice';
 
 	// Queue rows for IndexNow through POST /urls/ping, then reload so the cells show the new state.
-	const send = async ( ids ) => {
+	const send = async ( ids, data = { ids } ) => {
 		error.textContent = '';
-		if ( ! ids.length ) {
+		if ( ! data.failed && ! ids.length ) {
 			error.textContent = text.none;
 			return;
 		}
@@ -97,7 +97,7 @@
 			const out = await apiFetch( {
 				path: base + '/urls/ping',
 				method: 'POST',
-				data: { ids },
+				data,
 			} );
 			window.sessionStorage.setItem(
 				NOTICE_KEY,
@@ -147,6 +147,42 @@
 					.map( ( id ) => parseInt( id, 10 ) )
 			);
 		} );
+	}
+
+	// The IndexNow tab: the switch, New key and Retry all failed.
+	const post = async ( path, data ) => {
+		error.textContent = '';
+		try {
+			await apiFetch( { path: base + path, method: 'POST', data } );
+			window.location.reload();
+		} catch ( e ) {
+			error.textContent = ( e && e.message ) || '';
+		}
+	};
+	const toggle = document.querySelector( '.perfindex-switch' );
+	if ( toggle ) {
+		toggle.disabled = false;
+		toggle.addEventListener( 'change', () =>
+			post( '/indexnow', { on: toggle.checked } )
+		);
+	}
+	const newKey = document.querySelector( '.perfindex-new-key' );
+	if ( newKey ) {
+		newKey.disabled = false;
+		newKey.addEventListener( 'click', () => {
+			// WordPress's own pattern for a destructive admin action.
+			// eslint-disable-next-line no-alert
+			if ( window.confirm( newKey.dataset.confirm ) ) {
+				post( '/indexnow', { new_key: true } );
+			}
+		} );
+	}
+	const retryAll = document.querySelector( '.perfindex-retry-all' );
+	if ( retryAll ) {
+		retryAll.disabled = false;
+		retryAll.addEventListener( 'click', () =>
+			send( [], { failed: true } )
+		);
 	}
 
 	start.hidden = false;
