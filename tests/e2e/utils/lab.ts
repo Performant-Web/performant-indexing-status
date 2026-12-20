@@ -1,0 +1,82 @@
+import { testsCli } from './debug-log';
+
+// The indexing lab (SPEC §12, tests/e2e/fixtures/indexing-lab.php): a dev-only mu-plugin that answers
+// lab pages and /robots.txt, so the local check has every case to meet without a network.
+const PLUGINS = 'wp-content/plugins/performant-indexing-status';
+
+export const LAB_CASES = [
+	'ok',
+	'auth-401',
+	'auth-407',
+	'redirect-301',
+	'redirect-302',
+	'redirect-303',
+	'redirect-307',
+	'redirect-308',
+	'error-404',
+	'error-500',
+	'error-410',
+	'noindex-meta',
+	'noindex-googlebot',
+	'noindex-none',
+	'noindex-upper',
+	'noindex-two-tags',
+	'noindex-header',
+	'noindex-header-googlebot',
+	'noindex-header-otherbot',
+	'noindex-both',
+	'canonical-elsewhere',
+	'canonical-case',
+	'big',
+];
+
+export type RobotsMode = 'rules' | '404' | '403' | '500' | 'redirect-same' | 'redirect-other';
+
+/** `on` copies the lab into the tests site's mu-plugins; `off` removes it and resets its options. */
+export function lab( action: 'on' | 'off' ): void {
+	testsCli(
+		action === 'on'
+			? `mkdir -p wp-content/mu-plugins && cp ${ PLUGINS }/tests/e2e/fixtures/indexing-lab.php wp-content/mu-plugins/perfindex-lab.php && { wp option delete perfindex_lab_robots perfindex_lab_robots_googlebot >/dev/null 2>&1; true; }`
+			: 'rm -f wp-content/mu-plugins/perfindex-lab.php; wp option delete perfindex_lab_robots perfindex_lab_robots_googlebot >/dev/null 2>&1; true'
+	);
+}
+
+export function labRobots( mode: RobotsMode, googlebotGroup = false ): void {
+	testsCli( `wp option update perfindex_lab_robots ${ mode } && wp option update perfindex_lab_robots_googlebot ${ googlebotGroup ? 1 : 0 }` );
+}
+
+/** The extra posts the lab seeds: slug → case. */
+const EXTRA: Record< string, string > = {
+	'lab-blocked': 'ok',
+	'lab-blocked-noindex': 'noindex-meta',
+	'lab-blocked-redirect': 'redirect-301',
+};
+
+/**
+ * Set pretty permalinks (so robots.txt paths match) and create one published post per case
+ * (slug `lab-<case>`) and per extra, each with its `_perfindex_lab` meta. Returns case (or extra
+ * slug) → permalink. Posts are made through WP-CLI, so `requestUtils` is only kept for the
+ * signature the specs share.
+ */
+export async function seedLab( _requestUtils?: unknown ): Promise< Record< string, string > > {
+	testsCli( `wp rewrite structure '/%postname%/' --hard && wp rewrite flush --hard` );
+	const posts: [ string, string, string ][] = [
+		...LAB_CASES.map( ( key ): [ string, string, string ] => [ key, `lab-${ key }`, key ] ),
+		...Object.entries( EXTRA ).map( ( [ slug, key ] ): [ string, string, string ] => [ slug, slug, key ] ),
+	];
+	const links: Record< string, string > = {};
+	for ( const [ name, slug, key ] of posts ) {
+		const out = testsCli(
+			`wp post list --name=${ slug } --post_status=any --format=ids | xargs -r wp post delete --force >/dev/null; ` +
+				`id=$(wp post create --porcelain --post_status=publish --post_title=${ slug } --post_name=${ slug }); ` +
+				`wp post meta update $id _perfindex_lab ${ key } >/dev/null; wp eval "echo get_permalink( $id );"`
+		);
+		links[ name ] = out.trim().split( '\n' ).pop() ?? '';
+	}
+	return links;
+}
+
+/** Delete the posts `seedLab` made (every post with the `_perfindex_lab` meta). */
+export function unseedLab(): void {
+	testsCli( `wp post list --post_type=post --post_status=any --meta_key=_perfindex_lab --format=ids | xargs -r wp post delete --force >/dev/null; true` );
+}
