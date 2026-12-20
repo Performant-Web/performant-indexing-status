@@ -37,12 +37,31 @@ export function lab( action: 'on' | 'off' ): void {
 	testsCli(
 		action === 'on'
 			? `mkdir -p wp-content/mu-plugins && cp ${ PLUGINS }/tests/e2e/fixtures/indexing-lab.php wp-content/mu-plugins/perfindex-lab.php && { wp option delete perfindex_lab_robots perfindex_lab_robots_googlebot >/dev/null 2>&1; true; }`
-			: 'rm -f wp-content/mu-plugins/perfindex-lab.php; wp option delete perfindex_lab_robots perfindex_lab_robots_googlebot >/dev/null 2>&1; true'
+			: 'rm -f wp-content/mu-plugins/perfindex-lab.php; wp option delete perfindex_lab_robots perfindex_lab_robots_googlebot perfindex_lab_indexnow perfindex_lab_indexnow_count perfindex_lab_indexnow_seen >/dev/null 2>&1; true'
 	);
 }
 
 export function labRobots( mode: RobotsMode, googlebotGroup = false ): void {
 	testsCli( `wp option update perfindex_lab_robots ${ mode } && wp option update perfindex_lab_robots_googlebot ${ googlebotGroup ? 1 : 0 }` );
+}
+
+export type IndexNowMode = '200' | '202' | '400' | '403' | '422' | '429-then-200' | '500' | 'timeout';
+
+/** One POST the lab answered for api.indexnow.org: when, and the decoded JSON body. */
+export type IndexNowSeen = {
+	time: number;
+	body: { host: string; key: string; keyLocation: string; urlList: string[] };
+};
+
+/** Set how api.indexnow.org answers, and restart the 429-then-200 counter. */
+export function labIndexNow( mode: IndexNowMode ): void {
+	testsCli( `wp option update perfindex_lab_indexnow ${ mode } && wp option delete perfindex_lab_indexnow_count >/dev/null 2>&1; true` );
+}
+
+/** What the lab recorded: every POST it answered, oldest first (the last 50). */
+export async function labIndexNowSeen(): Promise< IndexNowSeen[] > {
+	const json = testsCli( 'wp option get perfindex_lab_indexnow_seen --format=json 2>/dev/null || echo "[]"' );
+	return JSON.parse( json.trim() || '[]' );
 }
 
 /** The extra posts the lab seeds: slug → case. */
