@@ -1,0 +1,265 @@
+<?php
+/**
+ * Activation, migrations, per-site tables, deactivation, uninstall and the privacy-policy text.
+ *
+ * @package Performant\IndexingStatus
+ */
+
+namespace Performant\IndexingStatus;
+
+use WP_Site;
+
+// phpcs:disable WordPress.DB.DirectDatabaseQuery -- schema work on our own table; nothing here is cached.
+
+/**
+ * Keeps the URL table and the stored data in step with the plugin's life (SPEC §9, §11, §14).
+ */
+final class Lifecycle {
+
+	const DB_VERSION     = 1;
+	const VERSION_OPTION = 'perfindex_db_version';
+	const KEEP_OPTION    = 'perfindex_keep_data';
+	const TABLE          = 'perfindex_urls';
+
+	/**
+	 * Everything uninstall deletes, by kind. Later components add theirs here (SPEC §9's storage table).
+	 */
+	const STORED = array(
+		'options'       => array(
+			'perfindex_indexnow_on',
+			'perfindex_indexnow_key',
+			'perfindex_db_version',
+			'perfindex_google_key',
+			'perfindex_google_property',
+			'perfindex_state',
+			'perfindex_keep_data',
+		),
+		'option_prefix' => 'perfindex_job_',
+		'transients'    => array( 'perfindex_google_token', 'perfindex_robots' ),
+		'hook_prefix'   => 'perfindex_',
+		'as_group'      => 'perfindex',
+	);
+
+	/**
+	 * Hook up migrations, per-site tables and the privacy-policy text.
+	 */
+	public static function register(): void {
+		add_action( 'admin_init', array( self::class, 'maybe_upgrade' ) );
+		add_action( 'admin_init', array( self::class, 'add_privacy_policy_content' ) );
+		add_action( 'wp_initialize_site', array( self::class, 'initialize_site' ), 20 );
+		// Before core drops the site's own tables at 10, while its options can still be read.
+		add_action( 'wp_uninitialize_site', array( self::class, 'uninitialize_site' ), 5 );
+	}
+
+	/**
+	 * Activation: the table for the current site only, network-wide or not (SPEC §11). No request, no event.
+	 */
+	public static function activate(): void {
+		self::create_tables();
+	}
+
+	/**
+	 * Deactivation keeps every table and option (SPEC §14). The job runners add their unscheduling here.
+	 */
+	public static function deactivate(): void {
+	}
+
+	/**
+	 * Re-run the schema when the stored version is older than this code's, or missing.
+	 */
+	public static function maybe_upgrade(): void {
+		self::ensure_table();
+	}
+
+	/**
+	 * Create the table if this site has none yet; whether the table is usable. Never on a front-end load.
+	 */
+	public static function ensure_table(): bool {
+		if ( (int) get_option( self::VERSION_OPTION, 0 ) >= self::DB_VERSION ) {
+			return true;
+		}
+		return self::create_tables();
+	}
+
+	/**
+	 * Create or update the table and verify it. A failure is stored for the status header, never thrown.
+	 */
+	public static function create_tables(): bool {
+		global $wpdb;
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+
+		// The error goes to the status header, not to the screen or debug.log (STANDARDS N1).
+		$suppressed = $wpdb->suppress_errors( true );
+		dbDelta( self::schema() );
+		$error = (string) $wpdb->last_error;
+		$error = self::verify( $error );
+		$wpdb->suppress_errors( $suppressed );
+
+		if ( '' !== $error ) {
+			delete_option( self::VERSION_OPTION );
+			Status::update_state( array( 'table_error' => $error ) );
+			return false;
+		}
+		update_option( self::VERSION_OPTION, self::DB_VERSION, true );
+		if ( null !== ( Status::state()['table_error'] ?? null ) ) {
+			Status::update_state( array( 'table_error' => null ) );
+		}
+		return true;
+	}
+
+	/**
+	 * Uninstall for the current site (SPEC §14). The table stays when "Keep data" is ticked;
+	 * the Google key goes regardless. The network walk comes with the multisite milestone.
+	 */
+	public static function uninstall(): void {
+		self::purge( (bool) get_option( self::KEEP_OPTION, false ) );
+	}
+
+	/**
+	 * A new site on the network gets its own table.
+	 *
+	 * @param WP_Site $site The site core has just created.
+	 */
+	public static function initialize_site( WP_Site $site ): void {
+		switch_to_blog( (int) $site->blog_id );
+		self::create_tables();
+		restore_current_blog();
+	}
+
+	/**
+	 * A deleted site keeps nothing of ours, "Keep data" or not.
+	 *
+	 * @param WP_Site $site The site being deleted.
+	 */
+	public static function uninitialize_site( WP_Site $site ): void {
+		switch_to_blog( (int) $site->blog_id );
+		self::purge( false );
+		restore_current_blog();
+	}
+
+	/**
+	 * Suggested text for the site's privacy policy (CORE C13, SPEC §13).
+	 */
+	public static function add_privacy_policy_content(): void {
+		if ( ! function_exists( 'wp_add_privacy_policy_content' ) ) {
+			return;
+		}
+		wp_add_privacy_policy_content(
+			__( 'Performant Indexing Status', 'performant-indexing-status' ),
+			wp_kses_post( wpautop( __( 'This site may use Performant Indexing Status to tell search engines when its public pages change, through IndexNow (api.indexnow.org), and to ask Google Search Console whether its public pages are indexed. Only the addresses of the site\'s public pages are sent; no information about visitors is stored or sent.', 'performant-indexing-status' ) ) )
+		);
+	}
+
+	/**
+	 * The table's name on the current site.
+	 */
+	public static function table(): string {
+		global $wpdb;
+		return $wpdb->prefix . self::TABLE;
+	}
+
+	/**
+	 * Delete this site's options, transients and scheduled events, and drop the table unless kept.
+	 *
+	 * @param bool $keep_table Whether the URL rows stay.
+	 */
+	private static function purge( bool $keep_table ): void {
+		global $wpdb;
+		$job_options = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( self::STORED['option_prefix'] ) . '%' ) );
+		foreach ( array_merge( self::STORED['options'], $job_options ) as $option ) {
+			delete_option( $option );
+		}
+		foreach ( self::STORED['transients'] as $transient ) {
+			delete_transient( $transient );
+		}
+		self::unschedule();
+		if ( ! $keep_table ) {
+			$table = esc_sql( self::table() );
+			$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- our table's name.
+		}
+	}
+
+	/**
+	 * Remove every WP-Cron event and Action Scheduler action of ours.
+	 */
+	private static function unschedule(): void {
+		$hooks = array();
+		foreach ( (array) _get_cron_array() as $events ) {
+			foreach ( array_keys( (array) $events ) as $hook ) {
+				if ( str_starts_with( (string) $hook, self::STORED['hook_prefix'] ) ) {
+					$hooks[ $hook ] = true;
+				}
+			}
+		}
+		foreach ( array_keys( $hooks ) as $hook ) {
+			wp_unschedule_hook( (string) $hook );
+		}
+		if ( function_exists( 'as_unschedule_all_actions' ) ) {
+			as_unschedule_all_actions( '', array(), self::STORED['as_group'] );
+		}
+	}
+
+	/**
+	 * What is wrong with the table after dbDelta, or '' when it has every column.
+	 *
+	 * @param string $db_error The database's last error from the create.
+	 */
+	private static function verify( string $db_error ): string {
+		global $wpdb;
+		$table = esc_sql( self::table() );
+		if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) !== $table ) {
+			return '' !== $db_error ? $db_error : 'missing table: ' . $table;
+		}
+		$columns = $wpdb->get_col( "DESCRIBE {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- our table's name.
+		preg_match_all( '/^\s+([a-z_]+) [a-z]/m', self::schema(), $expected );
+		$missing = array_diff( $expected[1], $columns );
+		return array() === $missing ? '' : 'missing columns: ' . implode( ', ', $missing );
+	}
+
+	/**
+	 * The table, in dbDelta's format (two spaces after PRIMARY KEY). Columns and indexes: SPEC §9.
+	 */
+	private static function schema(): string {
+		global $wpdb;
+		return 'CREATE TABLE ' . self::table() . " (
+	id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+	url_hash char(32) NOT NULL,
+	url text NOT NULL,
+	object_type varchar(8) NOT NULL DEFAULT '',
+	object_subtype varchar(32) NOT NULL DEFAULT '',
+	object_id bigint(20) unsigned NOT NULL DEFAULT 0,
+	modified datetime NOT NULL,
+	gone tinyint(1) NOT NULL DEFAULT 0,
+	local_status varchar(12) NOT NULL DEFAULT 'new',
+	local_detail varchar(255) NOT NULL DEFAULT '',
+	local_checked datetime NULL,
+	google_verdict varchar(12) NULL,
+	google_reason varchar(16) NULL,
+	google_coverage varchar(255) NULL,
+	google_last_crawl datetime NULL,
+	google_canonical text NULL,
+	google_user_canonical text NULL,
+	google_link text NULL,
+	google_checked datetime NULL,
+	indexnow_state varchar(8) NOT NULL DEFAULT 'none',
+	indexnow_code smallint(6) NULL,
+	indexnow_detail varchar(255) NULL,
+	recheck tinyint(1) NOT NULL DEFAULT 0,
+	indexnow_queued datetime NULL,
+	indexnow_sent datetime NULL,
+	indexnow_next_try datetime NULL,
+	indexnow_attempts tinyint(3) unsigned NOT NULL DEFAULT 0,
+	PRIMARY KEY  (id),
+	UNIQUE KEY url_hash (url_hash),
+	KEY local_status (local_status),
+	KEY google_reason (google_reason),
+	KEY object (object_type,object_id),
+	KEY object_subtype (object_subtype),
+	KEY modified (modified),
+	KEY local_checked (local_checked),
+	KEY indexnow (indexnow_state,indexnow_next_try),
+	KEY recheck (recheck),
+	KEY gone (gone)
+) " . $wpdb->get_charset_collate() . ';';
+	}
+}

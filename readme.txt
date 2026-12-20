@@ -17,3 +17,4 @@ Performant Indexing Status is in development and not yet released.
 
 = 0.1.0 =
 * In development.
+* Activation creates and checks the URL table (one per site on multisite); uninstall removes the plugin's options, transients, scheduled events and table (the table stays when "Keep data" is ticked; the Google key is always removed).
