@@ -59,9 +59,10 @@ final class Lifecycle {
 	}
 
 	/**
-	 * Deactivation keeps every table and option (SPEC §14). The job runners add their unscheduling here.
+	 * Deactivation keeps every table and option (SPEC §14). Pending batches and the drain stop; job state stays.
 	 */
 	public static function deactivate(): void {
+		Core\Jobs::stop_all();
 	}
 
 	/**
@@ -183,20 +184,7 @@ final class Lifecycle {
 	 * Remove every WP-Cron event and Action Scheduler action of ours.
 	 */
 	private static function unschedule(): void {
-		$hooks = array();
-		foreach ( (array) _get_cron_array() as $events ) {
-			foreach ( array_keys( (array) $events ) as $hook ) {
-				if ( str_starts_with( (string) $hook, self::STORED['hook_prefix'] ) ) {
-					$hooks[ $hook ] = true;
-				}
-			}
-		}
-		foreach ( array_keys( $hooks ) as $hook ) {
-			wp_unschedule_hook( (string) $hook );
-		}
-		if ( function_exists( 'as_unschedule_all_actions' ) ) {
-			as_unschedule_all_actions( '', array(), self::STORED['as_group'] );
-		}
+		Core\Jobs::stop_all();
 	}
 
 	/**
