@@ -27,8 +27,6 @@ Check now, and the background re-check after a post or term is saved, request yo
 
 Only while you have IndexNow switched on: after a public page is published, updated or removed, or when you send it by hand, the plugin sends one request to api.indexnow.org with your site's host name, your IndexNow key, the address of the key file on your site, and the public URLs that changed (up to 100 per request). IndexNow shares them with its participating search engines. Sending a URL tells the engines it changed; it does not get it indexed.
 
-IndexNow documentation: https://www.indexnow.org/documentation
-IndexNow FAQ: https://www.indexnow.org/faq
 IndexNow terms of use: https://www.indexnow.org/terms
 IndexNow privacy (operated by Microsoft): https://privacy.microsoft.com/privacystatement
 
