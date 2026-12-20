@@ -1,6 +1,6 @@
 <?php
 /**
- * The five-minute background job: the check step and the clean-up step (SPEC F4).
+ * The five-minute background job: the check step, the ping step and the clean-up step (SPEC F4).
  *
  * @package Performant\IndexingStatus
  */
@@ -42,22 +42,56 @@ final class Drain {
 	}
 
 	/**
-	 * One drain run: the check step, the ping placeholder, then the clean-up.
+	 * One drain run: one probe query says which steps have work; then the check, the ping and the clean-up.
 	 */
 	public static function run(): void {
 		if ( ! Lifecycle::ensure_table() ) {
 			return;
 		}
-		self::step( array( self::class, 'check_step' ) );
+		$work = self::probe();
+		if ( $work['check'] ) {
+			self::step( array( self::class, 'check_step' ) );
+		}
+		if ( $work['ping'] ) {
+			self::step(
+				static function (): void {
+					/**
+					 * Fires on a drain run that has rows to ping. PingJob::batch() is hooked here.
+					 */
+					do_action( 'perfindex_drain_ping' );
+				}
+			);
+		}
 		self::step(
-			static function (): void {
-				/**
-				 * Fires on each drain run. The ping step (milestone 2) hooks in here.
-				 */
-				do_action( 'perfindex_drain_ping' );
+			static function () use ( $work ): void {
+				self::clean_up( $work['gone'] );
 			}
 		);
-		self::step( array( self::class, 'clean_up' ) );
+	}
+
+	/**
+	 * Which steps have work, in one query; each EXISTS uses its own index (recheck, indexnow, gone).
+	 *
+	 * @return array{check: bool, ping: bool, gone: bool}
+	 */
+	private static function probe(): array {
+		global $wpdb;
+		$table = esc_sql( Lifecycle::table() );
+		$flags = (array) $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT EXISTS( SELECT 1 FROM {$table} WHERE recheck = 1 AND gone = 0 ) AS checks,
+					EXISTS( SELECT 1 FROM {$table} WHERE indexnow_state = 'queued' ) AS queued,
+					EXISTS( SELECT 1 FROM {$table} WHERE indexnow_state = 'waiting' AND indexnow_next_try <= %s ) AS due,
+					EXISTS( SELECT 1 FROM {$table} WHERE gone = 1 ) AS gone",
+				gmdate( 'Y-m-d H:i:s' )
+			),
+			ARRAY_A
+		);
+		return array(
+			'check' => (bool) ( $flags['checks'] ?? false ),
+			'ping'  => (bool) ( $flags['queued'] ?? false ) || (bool) ( $flags['due'] ?? false ),
+			'gone'  => (bool) ( $flags['gone'] ?? false ),
+		);
 	}
 
 	/**
@@ -71,16 +105,15 @@ final class Drain {
 	}
 
 	/**
-	 * Delete the gone rows that nothing waits on, and trim the table to the cap. One count query decides both.
+	 * Delete the gone rows that nothing waits on, and trim the table to the cap (one count query).
+	 *
+	 * @param bool $gone Whether the probe found gone rows.
 	 */
-	private static function clean_up(): void {
-		global $wpdb;
-		$table  = esc_sql( Lifecycle::table() );
-		$counts = (array) $wpdb->get_row( "SELECT SUM(gone = 1) AS gone, SUM(gone = 0) AS tracked FROM {$table}", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-		if ( (int) ( $counts['gone'] ?? 0 ) > 0 ) {
+	private static function clean_up( bool $gone ): void {
+		if ( $gone ) {
 			Urls::delete_finished_gone();
 		}
-		if ( (int) ( $counts['tracked'] ?? 0 ) > Urls::max() ) {
+		if ( Urls::count_tracked() > Urls::max() ) {
 			Urls::trim_to_cap();
 		}
 	}

@@ -22,11 +22,12 @@ final class Status {
 	 * milestones 2 and 3 insert theirs at their slots without reordering the rest.
 	 */
 	const LINES = array(
-		'table_error' => 'table_error_line',
-		'blog_public' => 'blog_public_line',
-		'unreachable' => 'unreachable_line',
-		'cap'         => 'cap_line',
-		'checked'     => 'checked_line',
+		'table_error'  => 'table_error_line',
+		'blog_public'  => 'blog_public_line',
+		'indexnow_key' => 'indexnow_key_line',
+		'unreachable'  => 'unreachable_line',
+		'cap'          => 'cap_line',
+		'checked'      => 'checked_line',
 	);
 
 	/**
@@ -142,6 +143,25 @@ final class Status {
 			'red',
 			__( 'WordPress is asking search engines not to index this site', 'performant-indexing-status' ),
 			__( "Settings → Reading → untick 'Discourage search engines'", 'performant-indexing-status' )
+		);
+	}
+
+	/**
+	 * Amber: IndexNow's last answer was 403, so the engines could not read the key file (state written by the sender).
+	 *
+	 * @param array<string, mixed> $state The run state.
+	 * @return array{colour: string, text: string, fix: string}|null
+	 */
+	private static function indexnow_key_line( array $state ): ?array {
+		$address = (string) ( $state['indexnow_403'] ?? '' );
+		if ( '' === $address ) {
+			return null;
+		}
+		return self::line(
+			'amber',
+			/* translators: %s: the key file's address. */
+			sprintf( __( 'IndexNow could not read the key file at %s', 'performant-indexing-status' ), $address ),
+			IndexNow\Log::describe( 403, '', $address )['fix']
 		);
 	}
 
