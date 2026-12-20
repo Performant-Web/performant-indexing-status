@@ -9,6 +9,7 @@ namespace Performant\IndexingStatus\Tests\Admin;
 
 use Performant\IndexingStatus\Admin\PagesTable;
 use Performant\IndexingStatus\Admin\Screen;
+use Performant\IndexingStatus\IndexNow\Key;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\Status;
 use WP_UnitTestCase;
@@ -118,6 +119,52 @@ class ScreenTest extends WP_UnitTestCase {
 		global $wpdb;
 		$wpdb->query( 'UPDATE ' . Lifecycle::table() . " SET gone = 1 WHERE url LIKE '%lab-1/'" );
 		$this->assertCount( 3, $this->table()->items );
+	}
+
+	/**
+	 * The table's HTML for the rows on page one.
+	 */
+	private function html(): string {
+		$table = $this->table();
+		ob_start();
+		$table->display();
+		return (string) ob_get_clean();
+	}
+
+	public function test_indexnow_column_reads_off_with_the_switch_off(): void {
+		$this->seed( 3 );
+		$html = $this->html();
+		$this->assertSame( 4, substr_count( $html, '>Off<' ) );
+		$this->assertStringNotContainsString( 'perfindex-send', $html );
+		$this->assertStringNotContainsString( 'perfindex_send', $html );
+	}
+
+	public function test_indexnow_cell_per_state_and_actions_while_on(): void {
+		update_option( Key::SWITCH_OPTION, '1' );
+		$this->seed( 6 );
+		global $wpdb;
+		$set = static function ( int $n, string $sql ) use ( $wpdb ): void {
+			$wpdb->query( 'UPDATE ' . Lifecycle::table() . ' SET ' . $sql . " WHERE url LIKE '%/lab-$n/'" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		};
+		$set( 1, "indexnow_state = 'queued'" );
+		$set( 2, "indexnow_state = 'waiting', indexnow_code = 429, indexnow_detail = 'Waiting: 429', indexnow_next_try = '2030-01-01 10:00:00'" );
+		$set( 3, "indexnow_state = 'sent', indexnow_code = 202, indexnow_sent = '2030-01-01 10:00:00'" );
+		$set( 4, "indexnow_state = 'skipped', indexnow_detail = 'Not sent: Noindex'" );
+		$set( 5, "indexnow_state = 'failed', indexnow_code = 403, indexnow_detail = 'https://example.org/key.txt'" );
+		$html = $this->html();
+		$this->assertStringContainsString( '>Queued<', $html );
+		$this->assertStringContainsString( 'Waiting: 429, next try', $html );
+		$this->assertStringContainsString( 'the engines are still verifying the key', $html );
+		$this->assertStringContainsString( 'Not sent: Noindex', $html );
+		$this->assertStringContainsString( 'The key file could not be read at https://example.org/key.txt', $html );
+		$this->assertStringContainsString( 'a security or caching plugin may be blocking', $html );
+		$this->assertStringNotContainsString( '>Off<', $html );
+		preg_match_all( '#<td[^>]*column-indexnow[^>]*>(.*?)</td>#s', $html, $cells );
+		$this->assertCount( 7, $cells[1] );
+		$this->assertStringNotContainsString( 'indexed', strtolower( implode( ' ', $cells[1] ) ) );
+		$this->assertSame( 7, substr_count( $html, 'Send to IndexNow</button>' ) );
+		$this->assertSame( 1, substr_count( $html, 'Retry</button>' ) );
+		$this->assertStringContainsString( 'value="perfindex_send"', $html );
 	}
 
 	/**

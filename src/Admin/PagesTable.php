@@ -12,6 +12,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 use Performant\IndexingStatus\Core\Screen as Shell;
+use Performant\IndexingStatus\IndexNow\Log;
+use Performant\IndexingStatus\IndexNow\Queue;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\LocalCheck\Analyzer;
 use Performant\IndexingStatus\Status;
@@ -85,7 +87,8 @@ final class PagesTable extends WP_List_Table {
 	 * @return array<string, string>
 	 */
 	public function get_columns() {
-		return array(
+		$cb = Queue::on() ? array( 'cb' => '<input type="checkbox">' ) : array();
+		return $cb + array(
 			'page'     => __( 'Page', 'performant-indexing-status' ),
 			'local'    => __( 'Local', 'performant-indexing-status' ),
 			'google'   => __( 'Google', 'performant-indexing-status' ),
@@ -118,7 +121,7 @@ final class PagesTable extends WP_List_Table {
 
 		$suppressed  = $wpdb->suppress_errors( true );
 		$this->items = (array) $wpdb->get_results(
-			$wpdb->prepare( "SELECT id, url, object_type, object_subtype, object_id, local_status, local_detail, local_checked FROM {$table} WHERE {$where} ORDER BY {$order_by} LIMIT %d OFFSET %d", self::PER_PAGE, $offset ),
+			$wpdb->prepare( "SELECT id, url, object_type, object_subtype, object_id, local_status, local_detail, local_checked, indexnow_state, indexnow_code, indexnow_detail, indexnow_sent, indexnow_next_try FROM {$table} WHERE {$where} ORDER BY {$order_by} LIMIT %d OFFSET %d", self::PER_PAGE, $offset ),
 			ARRAY_A
 		);
 		$total       = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE {$where}" );
@@ -257,7 +260,7 @@ final class PagesTable extends WP_List_Table {
 		if ( '' === $title ) {
 			$title = __( '(no title)', 'performant-indexing-status' );
 		}
-		return '<a href="' . esc_url( $item['url'] ) . '"><strong>' . esc_html( $title ) . '</strong></a><br><span class="perfindex-url">' . esc_html( $item['url'] ) . '</span>';
+		return '<a href="' . esc_url( $item['url'] ) . '"><strong>' . esc_html( $title ) . '</strong></a><br><span class="perfindex-url">' . esc_html( $item['url'] ) . '</span>' . $this->row_actions_for( $item );
 	}
 
 	/**
@@ -282,10 +285,64 @@ final class PagesTable extends WP_List_Table {
 	}
 
 	/**
-	 * IndexNow: "Off" until it is switched on; milestone 2 fills the rest.
+	 * IndexNow: "Off" while the switch is off, else the row's state in words (F4).
+	 *
+	 * @param array<string, mixed> $item A row.
 	 */
-	protected function column_indexnow(): string {
-		return get_option( 'perfindex_indexnow_on' ) ? '' : esc_html__( 'Off', 'performant-indexing-status' );
+	protected function column_indexnow( $item ): string {
+		if ( ! Queue::on() ) {
+			return esc_html__( 'Off', 'performant-indexing-status' );
+		}
+		$cell = Log::cell( $item );
+		return esc_html( $cell['text'] ) . ( '' === $cell['fix'] ? '' : '<br><em>' . esc_html( $cell['fix'] ) . '</em>' );
+	}
+
+	/**
+	 * The tick box for the bulk action.
+	 *
+	 * @param array<string, mixed> $item A row.
+	 */
+	protected function column_cb( $item ): string {
+		return '<input type="checkbox" name="perfindex_ids[]" value="' . esc_attr( (string) $item['id'] ) . '">';
+	}
+
+	/**
+	 * Send to IndexNow, and Retry on a failed row. Hidden until screen.js runs: they need JavaScript.
+	 *
+	 * @param array<string, mixed> $item A row.
+	 */
+	private function row_actions_for( array $item ): string {
+		if ( ! Queue::on() ) {
+			return '';
+		}
+		$button  = static function ( string $label ) use ( $item ): string {
+			return '<button type="button" class="button-link perfindex-send" data-id="' . esc_attr( (string) $item['id'] ) . '">' . esc_html( $label ) . '</button>';
+		};
+		$actions = array( 'send' => $button( __( 'Send to IndexNow', 'performant-indexing-status' ) ) );
+		if ( 'failed' === $item['indexnow_state'] ) {
+			$actions['retry'] = $button( __( 'Retry', 'performant-indexing-status' ) );
+		}
+		return '<div class="perfindex-actions" hidden>' . $this->row_actions( $actions ) . '</div>';
+	}
+
+	/**
+	 * Bulk actions, only while IndexNow is on.
+	 *
+	 * @return array<string, string>
+	 */
+	protected function get_bulk_actions() {
+		return Queue::on() ? array( 'perfindex_send' => __( 'Send to IndexNow', 'performant-indexing-status' ) ) : array();
+	}
+
+	/**
+	 * The bulk controls, hidden until screen.js runs: they need JavaScript.
+	 *
+	 * @param 'top'|'bottom' $which top or bottom.
+	 */
+	protected function bulk_actions( $which = 'top' ) {
+		echo '<div class="perfindex-bulk alignleft" hidden>';
+		parent::bulk_actions( $which );
+		echo '</div>';
 	}
 
 	/**

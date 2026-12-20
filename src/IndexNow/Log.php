@@ -102,6 +102,40 @@ final class Log {
 	}
 
 	/**
+	 * What a row's IndexNow cell says (F4), from the row alone. The switch is the caller's business.
+	 *
+	 * @param array<string, mixed> $row A table row with the indexnow_* columns.
+	 * @return array{text: string, fix: string}
+	 */
+	public static function cell( array $row ): array {
+		$state  = (string) ( $row['indexnow_state'] ?? 'none' );
+		$detail = (string) ( $row['indexnow_detail'] ?? '' );
+		$code   = isset( $row['indexnow_code'] ) ? (int) $row['indexnow_code'] : null;
+		$format = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
+		$when   = static function ( $utc ) use ( $format ): string {
+			return empty( $utc ) ? '' : (string) wp_date( $format, (int) strtotime( $utc . ' UTC' ) );
+		};
+		switch ( $state ) {
+			case 'queued':
+				return self::answer( 'Queued', '' );
+			case 'waiting':
+				return self::answer( trim( $detail . ', next try ' . $when( $row['indexnow_next_try'] ?? null ), ', ' ), '' );
+			case 'sent':
+				$text = 'Sent ' . $when( $row['indexnow_sent'] ?? null );
+				return self::answer( trim( 202 === $code ? $text . ': the engines are still verifying the key' : $text ), '' );
+			case 'skipped':
+				return self::answer( $detail, '' );
+			case 'failed':
+				// A 403 keeps the key file's address as its detail; the other retryable codes keep their finished text.
+				if ( null === $code || 429 === $code || $code >= 500 ) {
+					return self::answer( $detail, '' );
+				}
+				return self::describe( $code, $detail, 403 === $code ? $detail : null );
+		}
+		return self::answer( '—', '' );
+	}
+
+	/**
 	 * The line the tab shows when there are no ping entries yet.
 	 */
 	public static function empty_text(): string {

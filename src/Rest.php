@@ -25,6 +25,11 @@ final class Rest {
 	const NAMESPACE = 'performant-indexing/v1';
 
 	/**
+	 * Most ids one ping call takes.
+	 */
+	const MAX_PING_IDS = 500;
+
+	/**
 	 * Hook route registration.
 	 */
 	public static function register(): void {
@@ -77,6 +82,47 @@ final class Rest {
 				),
 			)
 		);
+		Base::route(
+			self::NAMESPACE,
+			'/urls/ping',
+			array(
+				'methods'  => WP_REST_Server::CREATABLE,
+				'callback' => array( self::class, 'ping' ),
+				'args'     => array(
+					'ids'    => array(
+						'type'     => 'array',
+						'maxItems' => self::MAX_PING_IDS,
+						'items'    => array(
+							'type'    => 'integer',
+							'minimum' => 1,
+						),
+					),
+					'failed' => array(
+						'type'              => 'boolean',
+						'sanitize_callback' => 'rest_sanitize_boolean',
+					),
+				),
+			)
+		);
+	}
+
+	/**
+	 * POST /urls/ping: queue rows (`ids`) or every failed row (`failed`) for IndexNow. 409 while it is off; 202 with the count.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function ping( WP_REST_Request $request ) {
+		$ids    = $request->get_param( 'ids' );
+		$failed = true === $request->get_param( 'failed' );
+		if ( ! $failed && ( ! is_array( $ids ) || ! $ids ) ) {
+			return Base::error( 'perfindex_nothing_to_ping', __( 'Send ids, or failed: true.', 'performant-indexing-status' ), 400 );
+		}
+		if ( ! Queue::on() ) {
+			return Base::error( 'perfindex_indexnow_off', __( 'IndexNow is off. Switch it on on the IndexNow tab.', 'performant-indexing-status' ), 409 );
+		}
+		$queued = $failed ? Queue::failed() : Queue::rows( array_map( 'intval', (array) $ids ) );
+		return new WP_REST_Response( array( 'queued' => $queued ), 202 );
 	}
 
 	/**

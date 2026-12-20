@@ -62,6 +62,7 @@ final class Screen {
 		echo '<progress class="perfindex-progress" hidden></progress> ';
 		echo '<span class="perfindex-progress-text" aria-live="polite"></span>';
 		echo '<span class="perfindex-error" aria-live="polite"></span>';
+		echo '<p class="notice notice-success inline perfindex-notice" role="status" hidden></p>';
 		echo '<noscript>' . esc_html__( 'Check now needs JavaScript.', 'performant-indexing-status' ) . '</noscript>';
 		echo '</div>';
 	}
