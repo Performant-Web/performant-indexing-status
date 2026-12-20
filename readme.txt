@@ -36,6 +36,7 @@ IndexNow privacy (operated by Microsoft): https://privacy.microsoft.com/privacys
 * In development.
 * Tools → Indexing Status: the status header, Check now with progress and Cancel, and the Pages tab (filters, search, sort by check time).
 * A background job every 5 minutes re-checks pages that changed since the last check, once a check has run or IndexNow is on, and removes the rows of deleted pages and keeps the table within its cap.
+* IndexNow: `POST /performant-indexing/v1/indexnow` switches automatic submission on or off (off empties the queue and keeps the key) and makes a New key. Nothing is sent by these routes.
 * Activation creates and checks the URL table (one per site on multisite); uninstall removes the plugin's options, transients, scheduled events and table (the table stays when "Keep data" is ticked; the Google key is always removed).
 * IndexNow sending: one request to api.indexnow.org for up to 100 URLs, with a 10-second timeout; each row records the answer (Sent, failed with the reason, or waiting with retries after 10 minutes, 1 hour and 6 hours).
 * While IndexNow is on, the 5-minute job sends the queued pages that were checked and can be indexed, oldest first and at most 100 a run; pages that can't be indexed are marked "Not sent" with the reason, a page sent in the last 10 minutes waits, and a deleted page that was sent is sent once more and then removed. The status header says when IndexNow could not read the key file.

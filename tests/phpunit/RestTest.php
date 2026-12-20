@@ -8,6 +8,7 @@
 namespace Performant\IndexingStatus\Tests;
 
 use Performant\IndexingStatus\Core\Jobs;
+use Performant\IndexingStatus\IndexNow\Key;
 use Performant\IndexingStatus\Jobs\Drain;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\Status;
@@ -28,6 +29,10 @@ class RestTest extends WP_UnitTestCase {
 		remove_filter( 'query', array( $this, '_drop_temporary_tables' ) );
 		Lifecycle::create_tables();
 		delete_option( Status::STATE_OPTION );
+		delete_option( Key::SWITCH_OPTION );
+		delete_option( Key::OPTION );
+		global $wpdb;
+		$wpdb->query( 'DELETE FROM ' . Lifecycle::table() );
 		delete_option( Jobs::OPTION . 'inventory' );
 		delete_option( Jobs::OPTION . 'local_check' );
 		wp_clear_scheduled_hook( Drain::HOOK );
@@ -108,10 +113,142 @@ class RestTest extends WP_UnitTestCase {
 	 */
 	public function routes(): array {
 		return array(
-			'check'  => array( 'POST', '/check' ),
-			'cancel' => array( 'POST', '/check/cancel' ),
-			'status' => array( 'GET', '/status' ),
+			'check'    => array( 'POST', '/check' ),
+			'cancel'   => array( 'POST', '/check/cancel' ),
+			'status'   => array( 'GET', '/status' ),
+			'indexnow' => array( 'POST', '/indexnow' ),
 		);
+	}
+
+	/**
+	 * Dispatch POST /indexnow with these body parameters.
+	 *
+	 * @param array<string, mixed> $params Body parameters.
+	 */
+	private function indexnow( array $params ): \WP_REST_Response {
+		$request = new WP_REST_Request( 'POST', '/performant-indexing/v1/indexnow' );
+		$request->set_body_params( $params );
+		return rest_do_request( $request );
+	}
+
+	/**
+	 * Count the HTTP requests made during the test; each one fails at once.
+	 *
+	 * @return \ArrayObject<int, int>
+	 */
+	private function spy_http(): \ArrayObject {
+		$count = new \ArrayObject( array( 0 ) );
+		add_filter(
+			'pre_http_request',
+			static function () use ( $count ) {
+				$count[0]++;
+				return new \WP_Error( 'spy', 'no requests in these tests' );
+			}
+		);
+		return $count;
+	}
+
+	/**
+	 * Insert a tracked row in the given IndexNow state.
+	 *
+	 * @param string $slug  Part of the row's URL.
+	 * @param string $state indexnow_state value.
+	 */
+	private function insert_row( string $slug, string $state ): void {
+		global $wpdb;
+		$wpdb->insert(
+			Lifecycle::table(),
+			array(
+				'url_hash'       => md5( $slug ),
+				'url'            => home_url( "/$slug/" ),
+				'modified'       => '2026-01-01 00:00:00',
+				'indexnow_state' => $state,
+			)
+		);
+	}
+
+	public function test_switch_on_makes_a_key_stores_the_switch_and_schedules_the_drain(): void {
+		$http     = $this->spy_http();
+		$response = $this->indexnow( array( 'on' => true ) );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertNotNull( Key::get() );
+		$this->assertSame(
+			array(
+				'on'           => true,
+				'key_location' => Key::location(),
+			),
+			$response->get_data()
+		);
+		$this->assertSame( '1', get_option( Key::SWITCH_OPTION ) );
+		global $wpdb;
+		$autoload = $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", Key::SWITCH_OPTION ) );
+		$this->assertContains( $autoload, array( 'yes', 'on' ) );
+		$this->assertNotFalse( wp_next_scheduled( Drain::HOOK ) );
+
+		$key = Key::get();
+		$this->indexnow( array( 'on' => true ) );
+		$this->assertSame( $key, Key::get(), 'Switching on again keeps the key.' );
+		$this->assertSame( 0, $http[0], 'Switching on makes no request.' );
+	}
+
+	public function test_switch_off_empties_the_queue_keeps_the_key_and_stops_serving_it(): void {
+		$http = $this->spy_http();
+		$this->indexnow( array( 'on' => true ) );
+		$key = Key::get();
+		$this->insert_row( 'queued-a', 'queued' );
+		$this->insert_row( 'queued-b', 'queued' );
+		$this->insert_row( 'waiting', 'waiting' );
+		$this->insert_row( 'sent', 'sent' );
+		Status::update_state( array( 'indexnow_403' => home_url( "/$key.txt" ) ) );
+
+		$response = $this->indexnow( array( 'on' => false ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertFalse( $response->get_data()['on'] );
+		global $wpdb;
+		$this->assertSame(
+			array( 'none', 'none', 'none', 'sent' ),
+			$wpdb->get_col( 'SELECT indexnow_state FROM ' . Lifecycle::table() . ' ORDER BY id' )
+		);
+		$this->assertNull( Status::state()['indexnow_403'] );
+		$this->assertSame( $key, Key::get(), 'Switching off keeps the key.' );
+		$host = (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST );
+		$this->assertFalse( Key::matches( $host, "/$key.txt" ), 'The key file stops being served.' );
+		$this->assertFalse( wp_next_scheduled( Drain::HOOK ), 'Without a Check now the drain goes.' );
+		$this->assertSame( 0, $http[0], 'Switching off makes no request.' );
+
+		$this->indexnow( array( 'on' => true ) );
+		$this->assertTrue( Key::matches( $host, "/$key.txt" ), 'Switching on again serves the same key.' );
+	}
+
+	public function test_new_key_replaces_the_key_and_the_old_address_stops_matching(): void {
+		$this->indexnow( array( 'on' => true ) );
+		$old      = Key::get();
+		$response = $this->indexnow( array( 'new_key' => true ) );
+		$new      = Key::get();
+
+		$this->assertNotSame( $old, $new );
+		$this->assertSame( Key::location(), $response->get_data()['key_location'] );
+		$this->assertStringContainsString( (string) $new, (string) $response->get_data()['key_location'] );
+		$host = (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST );
+		$this->assertFalse( Key::matches( $host, "/$old.txt" ) );
+		$this->assertTrue( Key::matches( $host, "/$new.txt" ) );
+	}
+
+	public function test_new_key_is_allowed_while_switched_off(): void {
+		$this->indexnow( array( 'on' => true ) );
+		$this->indexnow( array( 'on' => false ) );
+		$old      = Key::get();
+		$response = $this->indexnow( array( 'new_key' => true ) );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertFalse( $response->get_data()['on'] );
+		$this->assertNotSame( $old, Key::get() );
+	}
+
+	public function test_empty_body_answers_400(): void {
+		$response = $this->indexnow( array() );
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'perfindex_nothing_to_change', $response->get_data()['code'] );
 	}
 
 	/**
