@@ -35,4 +35,6 @@ if ( ! Performant\IndexingStatus\Requirements::are_met( PHP_VERSION, get_bloginf
 require_once __DIR__ . '/src/Autoloader.php';
 Performant\IndexingStatus\Autoloader::register( __DIR__ . '/src' );
 
+register_activation_hook( __FILE__, array( Performant\IndexingStatus\Lifecycle::class, 'activate' ) );
+register_deactivation_hook( __FILE__, array( Performant\IndexingStatus\Lifecycle::class, 'deactivate' ) );
 add_action( 'plugins_loaded', array( Performant\IndexingStatus\Plugin::class, 'boot' ) );
