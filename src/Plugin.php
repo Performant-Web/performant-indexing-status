@@ -54,6 +54,12 @@ final class Plugin {
 		);
 
 		add_action( Jobs\Drain::HOOK, array( Jobs\Drain::class, 'run' ) );
+		add_action(
+			'perfindex_drain_ping',
+			static function (): void {
+				Jobs\PingJob::batch();
+			}
+		);
 
 		/**
 		 * Fires once the plugin has booted.

@@ -203,7 +203,7 @@ class DrainTest extends WP_UnitTestCase {
 		$this->assertSame( 3, (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Lifecycle::table() . ' WHERE gone = 0' ) );
 	}
 
-	public function test_the_ping_step_fires_its_action(): void {
+	public function test_the_ping_step_fires_its_action_when_a_row_is_queued(): void {
 		$fired = 0;
 		add_action(
 			'perfindex_drain_ping',
@@ -211,10 +211,56 @@ class DrainTest extends WP_UnitTestCase {
 				++$fired;
 			}
 		);
+		$this->row( 1, array( 'indexnow_state' => 'queued' ) );
 
 		Drain::run();
 
 		$this->assertSame( 1, $fired );
+	}
+
+	public function test_the_ping_step_fires_for_a_retry_that_is_due_and_not_before(): void {
+		$fired = 0;
+		add_action(
+			'perfindex_drain_ping',
+			static function () use ( &$fired ): void {
+				++$fired;
+			}
+		);
+		$id = $this->row(
+			1,
+			array(
+				'indexnow_state'    => 'waiting',
+				'indexnow_next_try' => gmdate( 'Y-m-d H:i:s', time() + 600 ),
+			)
+		);
+
+		Drain::run();
+		$this->assertSame( 0, $fired );
+
+		Urls::update( $id, array( 'indexnow_next_try' => gmdate( 'Y-m-d H:i:s', time() - 1 ) ) );
+		Drain::run();
+		$this->assertSame( 1, $fired );
+	}
+
+	public function test_an_idle_run_with_indexnow_on_makes_at_most_two_queries_of_ours(): void {
+		update_option( 'perfindex_indexnow_on', 1 );
+		$this->row( 1, array( 'indexnow_state' => 'sent' ) );
+		$this->row( 2 );
+		$queries = 0;
+		add_filter(
+			'query',
+			static function ( $sql ) use ( &$queries ) {
+				if ( str_contains( $sql, Lifecycle::table() ) ) {
+					++$queries;
+				}
+				return $sql;
+			}
+		);
+
+		Drain::run();
+
+		$this->assertLessThanOrEqual( 2, $queries );
+		$this->assertSame( array(), $this->calls );
 	}
 
 	public function test_an_idle_run_makes_at_most_two_queries_of_ours(): void {

@@ -7,6 +7,7 @@
 
 namespace Performant\IndexingStatus\Tests;
 
+use Performant\IndexingStatus\IndexNow\Log;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\Status;
 use Performant\IndexingStatus\Urls;
@@ -81,12 +82,13 @@ class StatusTest extends WP_UnitTestCase {
 	 */
 	public function line_provider(): array {
 		return array(
-			'table_error' => array( 'table_error', array( 'table_error' => 'Table is missing' ), 'red', "The plugin's table could not be created: Table is missing", 'Deactivate and activate the plugin again; if this message stays, ask your host whether the database user may create tables.' ),
-			'blog_public' => array( 'blog_public', array(), 'red', 'WordPress is asking search engines not to index this site', "Settings → Reading → untick 'Discourage search engines'" ),
-			'unreachable' => array( 'unreachable', array( 'self_unreachable' => 'cURL error 7' ), 'amber', 'This site could not reach itself: cURL error 7', 'Your host may block requests from the site to itself. See Site Health → Status → loopback requests.' ),
-			'cap'         => array( 'cap', array( 'total_urls' => 27 ), 'amber', '20 of 27 URLs are tracked', 'Only the most recently changed pages are tracked. A developer can raise the limit with the `perfindex_max_urls` filter.' ),
-			'checked'     => array( 'checked', array( 'last_check' => self::LAST_CHECK ), 'green', '', '' ),
-			'empty'       => array( 'empty', array(), 'grey', 'Nothing checked yet. Check now reads each public page the way a search engine would. It contacts only this site.', '' ),
+			'table_error'  => array( 'table_error', array( 'table_error' => 'Table is missing' ), 'red', "The plugin's table could not be created: Table is missing", 'Deactivate and activate the plugin again; if this message stays, ask your host whether the database user may create tables.' ),
+			'blog_public'  => array( 'blog_public', array(), 'red', 'WordPress is asking search engines not to index this site', "Settings → Reading → untick 'Discourage search engines'" ),
+			'indexnow_key' => array( 'indexnow_key', array( 'indexnow_403' => 'https://example.org/abc.txt' ), 'amber', 'IndexNow could not read the key file at https://example.org/abc.txt', Log::FIX_403 ),
+			'unreachable'  => array( 'unreachable', array( 'self_unreachable' => 'cURL error 7' ), 'amber', 'This site could not reach itself: cURL error 7', 'Your host may block requests from the site to itself. See Site Health → Status → loopback requests.' ),
+			'cap'          => array( 'cap', array( 'total_urls' => 27 ), 'amber', '20 of 27 URLs are tracked', 'Only the most recently changed pages are tracked. A developer can raise the limit with the `perfindex_max_urls` filter.' ),
+			'checked'      => array( 'checked', array( 'last_check' => self::LAST_CHECK ), 'green', '', '' ),
+			'empty'        => array( 'empty', array(), 'grey', 'Nothing checked yet. Check now reads each public page the way a search engine would. It contacts only this site.', '' ),
 		);
 	}
 
@@ -135,6 +137,27 @@ class StatusTest extends WP_UnitTestCase {
 		update_option( 'blog_public', '0' );
 		Status::update_state( array( 'self_unreachable' => 'x' ) );
 		$this->assertSame( 'blog_public', Status::header()['key'] );
+	}
+
+	public function test_blog_public_wins_over_the_key_file_line() {
+		update_option( 'blog_public', '0' );
+		Status::update_state( array( 'indexnow_403' => 'https://example.org/abc.txt' ) );
+		$this->assertSame( 'blog_public', Status::header()['key'] );
+		$this->assertSame( 'red', Status::header()['colour'] );
+	}
+
+	public function test_the_key_file_line_wins_over_unreachable_and_the_next_line_applies_once_cleared() {
+		Status::update_state(
+			array(
+				'indexnow_403'     => 'https://example.org/abc.txt',
+				'self_unreachable' => 'x',
+			)
+		);
+		$this->assertSame( 'indexnow_key', Status::header()['key'] );
+
+		Status::update_state( array( 'indexnow_403' => null ) );
+
+		$this->assertSame( 'unreachable', Status::header()['key'] );
 	}
 
 	public function test_unreachable_wins_over_cap() {
