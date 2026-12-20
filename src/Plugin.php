@@ -30,6 +30,7 @@ final class Plugin {
 
 		Lifecycle::register();
 		Core\Jobs::register_hooks();
+		Urls::register();
 
 		/**
 		 * Fires once the plugin has booted.
