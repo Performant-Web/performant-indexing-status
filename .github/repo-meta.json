@@ -1,0 +1,13 @@
+{
+	"_note": "The repo's About box, kept in code (factory#317): the description is the plugin's one-liner, identical in README.md, readme.txt and the website's plugin page (website#111). Applied to the repo settings by hand until the repo-meta workflow exists.",
+	"description": "See which pages search engines can index, which ones Google has indexed, and why the rest aren't. IndexNow included. No account.",
+	"homepage": "https://performantweb.com/plugins/indexing-status",
+	"topics": [
+		"wordpress",
+		"wordpress-plugin",
+		"indexnow",
+		"google-index",
+		"search-console",
+		"noindex"
+	]
+}
