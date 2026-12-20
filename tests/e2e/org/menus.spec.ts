@@ -8,7 +8,7 @@ const PLUGIN = 'performant-indexing-status/performant-indexing-status';
 
 type Entry = { key: string; label: string };
 
-const OURS: Entry[] = [];
+const OURS: Entry[] = [ { key: 'tools.php → tools.php?page=performant-indexing-status', label: 'Indexing Status' } ];
 
 async function menuSnapshot( page: Page ): Promise< Entry[] > {
 	await page.goto( '/wp-admin/index.php' );

@@ -1,0 +1,95 @@
+<?php
+/**
+ * The admin screen's shell (CORE C3): one Tools submenu, the status header, our assets only on our page.
+ *
+ * @package Performant\IndexingStatus
+ */
+
+namespace Performant\IndexingStatus\Core;
+
+use Performant\IndexingStatus\Admin\Screen as Page;
+
+/**
+ * Registers the menu entry under the plugin's capability and renders the status header inline,
+ * never through admin_notices (SPEC §9: no notice outside our screen).
+ */
+final class Screen {
+
+	const SLUG = 'performant-indexing-status';
+
+	/**
+	 * The hook suffix WordPress gave our page; '' until the menu is added.
+	 *
+	 * @var string
+	 */
+	private static string $hook = '';
+
+	/**
+	 * Hook the menu and the assets.
+	 */
+	public static function register(): void {
+		add_action( 'admin_menu', array( self::class, 'add_menu' ) );
+		add_action( 'admin_enqueue_scripts', array( self::class, 'enqueue' ) );
+	}
+
+	/**
+	 * Add Tools → Indexing Status.
+	 */
+	public static function add_menu(): void {
+		self::$hook = (string) add_management_page(
+			__( 'Indexing Status', 'performant-indexing-status' ),
+			__( 'Indexing Status', 'performant-indexing-status' ),
+			Rest::capability(),
+			self::SLUG,
+			array( Page::class, 'render' )
+		);
+	}
+
+	/**
+	 * Load the script on our page only.
+	 *
+	 * @param string $hook_suffix The current admin page.
+	 */
+	public static function enqueue( string $hook_suffix ): void {
+		if ( '' === self::$hook || self::$hook !== $hook_suffix ) {
+			return;
+		}
+		wp_enqueue_script(
+			'perfindex-screen',
+			plugins_url( 'assets/js/screen.js', PERFINDEX_FILE ),
+			array( 'wp-api-fetch' ),
+			PERFINDEX_VERSION,
+			array( 'in_footer' => true )
+		);
+		wp_localize_script(
+			'perfindex-screen',
+			'perfindexScreen',
+			array(
+				'listing' => __( 'Listing pages…', 'performant-indexing-status' ),
+				/* translators: 1: pages checked, 2: pages in total. */
+				'checked' => __( 'Checked %1$s of %2$s', 'performant-indexing-status' ),
+				'busy'    => __( 'A check is already running.', 'performant-indexing-status' ),
+			)
+		);
+	}
+
+	/**
+	 * The status header: a notice-styled box in our own screen (red, amber, green, grey).
+	 *
+	 * @param array{colour: string, text: string, fix: string} $header From Status::header().
+	 */
+	public static function render_header( array $header ): void {
+		$classes = array(
+			'red'   => 'notice-error',
+			'amber' => 'notice-warning',
+			'green' => 'notice-success',
+			'grey'  => 'notice-info',
+		);
+		printf(
+			'<div class="notice %1$s inline perfindex-header"><p>%2$s</p>%3$s</div>',
+			esc_attr( $classes[ $header['colour'] ] ?? 'notice-info' ),
+			esc_html( $header['text'] ),
+			'' === $header['fix'] ? '' : '<p>' . esc_html( $header['fix'] ) . '</p>'
+		);
+	}
+}

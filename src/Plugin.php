@@ -32,6 +32,9 @@ final class Plugin {
 		Core\Jobs::register_hooks();
 		Urls::register();
 		Rest::register();
+		if ( is_admin() ) {
+			Core\Screen::register();
+		}
 		Core\Jobs::register(
 			'inventory',
 			array(
