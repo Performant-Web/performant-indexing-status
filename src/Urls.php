@@ -324,9 +324,13 @@ final class Urls {
 	/**
 	 * Keep or create the row of a tracked post, following a permalink change.
 	 *
-	 * @param WP_Post $post The tracked post.
+	 * The hooks add a row only while the table is under the cap. The inventory passes $ignore_cap
+	 * when the post's place in the rank is within the cap, and trims the rest at the end (SPEC F1).
+	 *
+	 * @param WP_Post $post       The tracked post.
+	 * @param bool    $ignore_cap Insert even when the table is at the cap.
 	 */
-	public static function track_post( WP_Post $post ): void {
+	public static function track_post( WP_Post $post, bool $ignore_cap = false ): void {
 		$url  = (string) get_permalink( $post );
 		$hash = self::hash( $url );
 		$row  = self::find_by_object( 'post', $post->ID );
@@ -344,7 +348,7 @@ final class Urls {
 		if ( ! $row ) {
 			$row = self::find_by_hash( $hash );
 			if ( ! $row ) {
-				if ( self::count_tracked() < self::max() ) {
+				if ( $ignore_cap || self::count_tracked() < self::max() ) {
 					self::insert(
 						array(
 							'url'            => $url,
