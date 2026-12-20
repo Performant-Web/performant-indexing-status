@@ -101,11 +101,12 @@ final class Events {
 	 */
 	public static function add_data( int $id, array $data ): void {
 		global $wpdb;
+		// get_row, not get_var: get_var returns null for an empty data column, which would read as "no such entry".
 		$table      = esc_sql( Lifecycle::log_table() );
 		$suppressed = $wpdb->suppress_errors( true );
-		$current    = $wpdb->get_var( $wpdb->prepare( "SELECT data FROM {$table} WHERE id = %d", $id ) );
-		if ( null !== $current ) {
-			$wpdb->update( $table, array( 'data' => (string) wp_json_encode( array_merge( self::decode( (string) $current ), $data ) ) ), array( 'id' => $id ) );
+		$row        = $wpdb->get_row( $wpdb->prepare( "SELECT data FROM {$table} WHERE id = %d", $id ), ARRAY_A );
+		if ( is_array( $row ) ) {
+			$wpdb->update( $table, array( 'data' => (string) wp_json_encode( array_merge( self::decode( (string) $row['data'] ), $data ) ) ), array( 'id' => $id ) );
 		}
 		$wpdb->suppress_errors( $suppressed );
 	}
