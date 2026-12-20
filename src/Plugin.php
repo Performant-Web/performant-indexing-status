@@ -31,6 +31,13 @@ final class Plugin {
 		Lifecycle::register();
 		Core\Jobs::register_hooks();
 		Urls::register();
+		Core\Jobs::register(
+			'inventory',
+			array(
+				'callback'   => array( Jobs\InventoryJob::class, 'batch' ),
+				'time_limit' => 20,
+			)
+		);
 
 		/**
 		 * Fires once the plugin has booted.
