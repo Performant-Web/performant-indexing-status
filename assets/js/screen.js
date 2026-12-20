@@ -83,6 +83,72 @@
 		}
 	} );
 
+	const notice = box.querySelector( '.perfindex-notice' );
+	const NOTICE_KEY = 'perfindexNotice';
+
+	// Queue rows for IndexNow through POST /urls/ping, then reload so the cells show the new state.
+	const send = async ( ids ) => {
+		error.textContent = '';
+		if ( ! ids.length ) {
+			error.textContent = text.none;
+			return;
+		}
+		try {
+			const out = await apiFetch( {
+				path: base + '/urls/ping',
+				method: 'POST',
+				data: { ids },
+			} );
+			window.sessionStorage.setItem(
+				NOTICE_KEY,
+				1 === out.queued
+					? text.queued1
+					: text.queued.replace( '%s', out.queued )
+			);
+			window.location.reload();
+		} catch ( e ) {
+			error.textContent = ( e && e.message ) || '';
+		}
+	};
+
+	const message = window.sessionStorage.getItem( NOTICE_KEY );
+	if ( message ) {
+		window.sessionStorage.removeItem( NOTICE_KEY );
+		notice.textContent = message;
+		notice.hidden = false;
+	}
+
+	document
+		.querySelectorAll( '.perfindex-actions, .perfindex-bulk' )
+		.forEach( ( el ) => {
+			el.hidden = false;
+		} );
+	document.querySelectorAll( '.perfindex-send' ).forEach( ( button ) => {
+		button.addEventListener( 'click', () =>
+			send( [ parseInt( button.dataset.id, 10 ) ] )
+		);
+	} );
+	const pageField = document.querySelector(
+		'form input[name="page"][value="performant-indexing-status"]'
+	);
+	if ( pageField && pageField.form ) {
+		pageField.form.addEventListener( 'submit', ( event ) => {
+			const data = new window.FormData( pageField.form );
+			if (
+				'perfindex_send' !== data.get( 'action' ) &&
+				'perfindex_send' !== data.get( 'action2' )
+			) {
+				return;
+			}
+			event.preventDefault();
+			send(
+				data
+					.getAll( 'perfindex_ids[]' )
+					.map( ( id ) => parseInt( id, 10 ) )
+			);
+		} );
+	}
+
 	start.hidden = false;
 	if ( '1' === box.dataset.running ) {
 		begin();

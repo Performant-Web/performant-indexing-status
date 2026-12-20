@@ -117,6 +117,7 @@ class RestTest extends WP_UnitTestCase {
 			'cancel'   => array( 'POST', '/check/cancel' ),
 			'status'   => array( 'GET', '/status' ),
 			'indexnow' => array( 'POST', '/indexnow' ),
+			'ping'     => array( 'POST', '/urls/ping' ),
 		);
 	}
 
@@ -243,6 +244,85 @@ class RestTest extends WP_UnitTestCase {
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertFalse( $response->get_data()['on'] );
 		$this->assertNotSame( $old, Key::get() );
+	}
+
+	/**
+	 * Insert rows with an IndexNow state.
+	 *
+	 * @param string[] $states One state per row.
+	 * @return int[] Row ids.
+	 */
+	private function rows( array $states ): array {
+		global $wpdb;
+		$ids = array();
+		foreach ( $states as $i => $state ) {
+			$url = home_url( "/ping-$i/" );
+			$wpdb->insert(
+				Lifecycle::table(),
+				array(
+					'url_hash'       => md5( $url ),
+					'url'            => $url,
+					'object_type'    => 'post',
+					'object_subtype' => 'post',
+					'object_id'      => 100 + $i,
+					'modified'       => '2020-01-01 00:00:00',
+					'indexnow_state' => $state,
+				)
+			);
+			$ids[] = (int) $wpdb->insert_id;
+		}
+		return $ids;
+	}
+
+	/**
+	 * Dispatch POST /urls/ping.
+	 *
+	 * @param array<string, mixed> $params Body parameters.
+	 */
+	private function ping( array $params ): \WP_REST_Response {
+		$request = new WP_REST_Request( 'POST', '/performant-indexing/v1/urls/ping' );
+		$request->set_body_params( $params );
+		return rest_do_request( $request );
+	}
+
+	private function state( int $id ): string {
+		global $wpdb;
+		return (string) $wpdb->get_var( $wpdb->prepare( 'SELECT indexnow_state FROM ' . Lifecycle::table() . ' WHERE id = %d', $id ) );
+	}
+
+	public function test_ping_answers_409_while_indexnow_is_off(): void {
+		$response = $this->ping( array( 'ids' => array( 1 ) ) );
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'perfindex_indexnow_off', $response->get_data()['code'] );
+	}
+
+	public function test_ping_queues_only_tracked_rows(): void {
+		update_option( Key::SWITCH_OPTION, '1' );
+		list( $a, $b, $gone ) = $this->rows( array( 'none', 'sent', 'none' ) );
+		global $wpdb;
+		$wpdb->update( Lifecycle::table(), array( 'gone' => 1 ), array( 'id' => $gone ) );
+		$response = $this->ping( array( 'ids' => array( $a, $b, $gone, 999999 ) ) );
+		$this->assertSame( 202, $response->get_status() );
+		$this->assertSame( array( 'queued' => 2 ), $response->get_data() );
+		$this->assertSame( array( 'queued', 'queued', 'none' ), array( $this->state( $a ), $this->state( $b ), $this->state( $gone ) ) );
+	}
+
+	public function test_ping_failed_queues_exactly_the_failed_rows(): void {
+		update_option( Key::SWITCH_OPTION, '1' );
+		list( $failed, $sent, $none ) = $this->rows( array( 'failed', 'sent', 'none' ) );
+
+		$response = $this->ping( array( 'failed' => true ) );
+		$this->assertSame( 202, $response->get_status() );
+		$this->assertSame( 1, $response->get_data()['queued'] );
+		$this->assertSame( array( 'queued', 'sent', 'none' ), array( $this->state( $failed ), $this->state( $sent ), $this->state( $none ) ) );
+	}
+
+	public function test_ping_needs_ids_and_at_most_500(): void {
+		update_option( Key::SWITCH_OPTION, '1' );
+		$this->assertSame( 400, $this->ping( array() )->get_status() );
+		$this->assertSame( 400, $this->ping( array( 'ids' => array() ) )->get_status() );
+		$this->assertSame( 202, $this->ping( array( 'ids' => range( 1, 500 ) ) )->get_status() );
+		$this->assertSame( 400, $this->ping( array( 'ids' => range( 1, 501 ) ) )->get_status() );
 	}
 
 	public function test_empty_body_answers_400(): void {
