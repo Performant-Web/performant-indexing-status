@@ -247,4 +247,52 @@ class UrlsTest extends WP_UnitTestCase {
 		$this->assertGreaterThan( 0, $count );
 		$this->assertLessThanOrEqual( 5, $count );
 	}
+
+	/**
+	 * Trimming keeps home, then the newest posts, and drops terms first.
+	 */
+	public function test_trim_to_cap_by_rank(): void {
+		add_filter( 'perfindex_max_urls', static fn() => 3 );
+		$home = Urls::insert(
+			array(
+				'url'         => 'https://e.test/',
+				'object_type' => 'home',
+				'modified'    => '2020-01-01 00:00:00',
+			)
+		);
+		$term = Urls::insert(
+			array(
+				'url'         => 'https://e.test/t/',
+				'object_type' => 'term',
+				'modified'    => '2026-01-01 00:00:00',
+			)
+		);
+		$new  = Urls::insert(
+			array(
+				'url'         => 'https://e.test/new/',
+				'object_type' => 'post',
+				'modified'    => '2025-01-02 00:00:00',
+			)
+		);
+		$mid  = Urls::insert(
+			array(
+				'url'         => 'https://e.test/mid/',
+				'object_type' => 'post',
+				'modified'    => '2025-01-01 00:00:00',
+			)
+		);
+		$old  = Urls::insert(
+			array(
+				'url'         => 'https://e.test/old/',
+				'object_type' => 'post',
+				'modified'    => '2024-01-01 00:00:00',
+			)
+		);
+		$this->assertSame( 2, Urls::trim_to_cap() );
+		$this->assertNotNull( Urls::find( $home ) );
+		$this->assertNotNull( Urls::find( $new ) );
+		$this->assertNotNull( Urls::find( $mid ) );
+		$this->assertNull( Urls::find( $term ) );
+		$this->assertNull( Urls::find( $old ) );
+	}
 }

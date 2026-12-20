@@ -195,6 +195,32 @@ final class Urls {
 	}
 
 	/**
+	 * Delete the tracked rows beyond the cap, lowest rank first: home, then posts, then terms, newest first (SPEC F1).
+	 *
+	 * @return int Rows deleted.
+	 */
+	public static function trim_to_cap(): int {
+		global $wpdb;
+		$table = esc_sql( Lifecycle::table() );
+		$rank  = "ORDER BY CASE object_type WHEN 'home' THEN 0 WHEN 'post' THEN 1 ELSE 2 END, modified DESC, id DESC";
+		// A derived table, because MySQL won't select from the table it deletes from.
+		$sql = $wpdb->prepare( "DELETE FROM {$table} WHERE id IN ( SELECT id FROM ( SELECT id FROM {$table} WHERE gone = 0 {$rank} LIMIT %d, 18446744073709551615 ) AS beyond )", self::max() ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		return (int) $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	}
+
+	/**
+	 * Delete gone rows nothing is waiting on: all of them, or with IndexNow on only those never pinged (SPEC F1).
+	 *
+	 * @return int Rows deleted.
+	 */
+	public static function delete_finished_gone(): int {
+		global $wpdb;
+		$table = esc_sql( Lifecycle::table() );
+		$extra = get_option( 'perfindex_indexnow_on' ) ? ' AND indexnow_sent IS NULL' : '';
+		return (int) $wpdb->query( "DELETE FROM {$table} WHERE gone = 1{$extra}" ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	}
+
+	/**
 	 * The home row: created when missing, otherwise touched. Called on activation.
 	 */
 	public static function ensure_home_row(): void {
@@ -300,7 +326,7 @@ final class Urls {
 	 *
 	 * @param WP_Post $post The tracked post.
 	 */
-	private static function track_post( WP_Post $post ): void {
+	public static function track_post( WP_Post $post ): void {
 		$url  = (string) get_permalink( $post );
 		$hash = self::hash( $url );
 		$row  = self::find_by_object( 'post', $post->ID );
@@ -359,6 +385,12 @@ final class Urls {
 		$front = self::front_page_id();
 		$table = esc_sql( Lifecycle::table() );
 		$row   = $wpdb->get_row( "SELECT * FROM {$table} WHERE object_type = 'home' ORDER BY id LIMIT 1", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+		if ( $front ) {
+			$front_row = self::find_by_object( 'post', $front );
+			if ( $front_row && ! (int) $front_row['gone'] ) {
+				self::mark_gone( (int) $front_row['id'] );
+			}
+		}
 		if ( ! $row ) {
 			self::insert(
 				array(
