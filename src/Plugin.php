@@ -39,6 +39,14 @@ final class Plugin {
 			)
 		);
 
+		Core\Jobs::register(
+			'local_check',
+			array(
+				'callback'   => array( Jobs\LocalCheckJob::class, 'batch' ),
+				'time_limit' => 20,
+			)
+		);
+
 		/**
 		 * Fires once the plugin has booted.
 		 */
