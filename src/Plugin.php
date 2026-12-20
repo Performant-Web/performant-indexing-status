@@ -31,6 +31,7 @@ final class Plugin {
 		Lifecycle::register();
 		Core\Jobs::register_hooks();
 		Urls::register();
+		Rest::register();
 		Core\Jobs::register(
 			'inventory',
 			array(
