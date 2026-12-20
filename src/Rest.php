@@ -8,13 +8,17 @@
 namespace Performant\IndexingStatus;
 
 use Performant\IndexingStatus\Core\Rest as Base;
+use Performant\IndexingStatus\IndexNow\Key;
+use Performant\IndexingStatus\IndexNow\Queue;
 use Performant\IndexingStatus\Jobs\Checks;
+use Performant\IndexingStatus\Jobs\Drain;
 use WP_Error;
+use WP_REST_Request;
 use WP_REST_Response;
 use WP_REST_Server;
 
 /**
- * The check routes: start, cancel, status.
+ * The check routes (start, cancel, status) and the IndexNow switch and New key (SPEC §9).
  */
 final class Rest {
 
@@ -55,6 +59,24 @@ final class Rest {
 				'callback' => array( self::class, 'status' ),
 			)
 		);
+		Base::route(
+			self::NAMESPACE,
+			'/indexnow',
+			array(
+				'methods'  => WP_REST_Server::CREATABLE,
+				'callback' => array( self::class, 'indexnow' ),
+				'args'     => array(
+					'on'      => array(
+						'type'              => 'boolean',
+						'sanitize_callback' => 'rest_sanitize_boolean',
+					),
+					'new_key' => array(
+						'type'              => 'boolean',
+						'sanitize_callback' => 'rest_sanitize_boolean',
+					),
+				),
+			)
+		);
 	}
 
 	/**
@@ -87,5 +109,55 @@ final class Rest {
 	 */
 	public static function status(): WP_REST_Response {
 		return new WP_REST_Response( Checks::progress() + array( 'header' => Status::header() ), 200 );
+	}
+
+	/**
+	 * POST /indexnow: the switch (`on`) and New key (`new_key`), `on` applied first. 400 when neither is given.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function indexnow( WP_REST_Request $request ) {
+		$on      = $request->get_param( 'on' );
+		$new_key = $request->get_param( 'new_key' );
+		if ( null === $on && null === $new_key ) {
+			return Base::error( 'perfindex_nothing_to_change', __( 'Nothing to change.', 'performant-indexing-status' ), 400 );
+		}
+		if ( null !== $on ) {
+			self::set_switch( (bool) $on );
+		}
+		if ( true === $new_key ) {
+			Key::rotate();
+		}
+		return new WP_REST_Response(
+			array(
+				'on'           => Queue::on(),
+				'key_location' => Key::location(),
+			),
+			200
+		);
+	}
+
+	/**
+	 * Turn IndexNow on or off. Sends nothing: pings happen only in the drain (Must never 4).
+	 *
+	 * Every step is idempotent, so asking for the state the switch is already in changes nothing.
+	 * Off keeps the key (F3): Key::matches() reads the switch, so the key file stops being served.
+	 *
+	 * @param bool $on Whether IndexNow should be on.
+	 */
+	private static function set_switch( bool $on ): void {
+		if ( ! $on ) {
+			update_option( Key::SWITCH_OPTION, '0', true );
+			Queue::stop();
+			Status::update_state( array( 'indexnow_403' => null ) );
+			if ( empty( Status::state()['check_ran'] ) ) {
+				Drain::unschedule();
+			}
+			return;
+		}
+		Key::ensure();
+		update_option( Key::SWITCH_OPTION, '1', true );
+		Drain::ensure_scheduled();
 	}
 }
