@@ -75,6 +75,78 @@ final class Analyzer {
 	}
 
 	/**
+	 * The words shown for a status (SPEC F2 table, "Shown as"). `new` reads "Not checked".
+	 *
+	 * @param string $status A local status slug.
+	 */
+	public static function label( string $status ): string {
+		$labels = array(
+			'new'       => __( 'Not checked', 'performant-indexing-status' ),
+			'password'  => __( 'Password protected', 'performant-indexing-status' ),
+			'failed'    => __( 'Could not check', 'performant-indexing-status' ),
+			'redirect'  => __( 'Redirects', 'performant-indexing-status' ),
+			'error'     => __( 'Error', 'performant-indexing-status' ),
+			'robots'    => __( 'Blocked by robots.txt', 'performant-indexing-status' ),
+			'noindex'   => __( 'Noindex', 'performant-indexing-status' ),
+			'canonical' => __( 'Canonical points elsewhere', 'performant-indexing-status' ),
+			'indexable' => __( 'Can be indexed', 'performant-indexing-status' ),
+		);
+		return $labels[ $status ] ?? $status;
+	}
+
+	/**
+	 * The statuses in the F2 table's order, `new` first.
+	 *
+	 * @return string[]
+	 */
+	public static function statuses(): array {
+		return array( 'new', 'password', 'failed', 'redirect', 'error', 'robots', 'noindex', 'canonical', 'indexable' );
+	}
+
+	/**
+	 * What to do about a status (SPEC F2 table, "Fix shown"); '' when there is nothing to do.
+	 *
+	 * @param string $status A local status slug.
+	 * @param string $detail Its local_detail.
+	 */
+	public static function fix( string $status, string $detail ): string {
+		switch ( $status ) {
+			case 'password':
+				return __( 'Remove the password to have it indexed.', 'performant-indexing-status' );
+			case 'failed':
+				return '401' === $detail || '407' === $detail
+					? __( 'The host asks for a password before WordPress loads.', 'performant-indexing-status' )
+					: __( 'See Site Health → Status → loopback requests.', 'performant-indexing-status' );
+			case 'redirect':
+				return __( 'Link to the target instead.', 'performant-indexing-status' );
+			case 'error':
+				return __( 'Open the page logged out to see what visitors get.', 'performant-indexing-status' );
+			case 'robots':
+				return __( 'Edit or remove that rule.', 'performant-indexing-status' );
+			case 'noindex':
+				return self::noindex_fix( $detail );
+			case 'canonical':
+				return __( 'Correct if the other URL is the one you want indexed.', 'performant-indexing-status' );
+		}
+		return '';
+	}
+
+	/**
+	 * The fix for a noindex, by where it comes from.
+	 *
+	 * @param string $detail setting, meta or header.
+	 */
+	private static function noindex_fix( string $detail ): string {
+		if ( 'setting' === $detail ) {
+			return __( "Settings → Reading → untick 'Discourage search engines'.", 'performant-indexing-status' );
+		}
+		if ( 'meta' === $detail ) {
+			return __( "The page's HTML carries a noindex tag: look in your SEO plugin's settings for this page or its post type.", 'performant-indexing-status' );
+		}
+		return __( "The server sends X-Robots-Tag: noindex: check your SEO plugin, then your host's or CDN's header rules.", 'performant-indexing-status' );
+	}
+
+	/**
 	 * Build the result, cutting the detail to the column length.
 	 *
 	 * @param string $status Status slug.

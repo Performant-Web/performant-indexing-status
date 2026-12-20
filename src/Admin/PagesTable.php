@@ -1,0 +1,302 @@
+<?php
+/**
+ * The Pages tab's table (SPEC F8): 50 rows a page, filters, search, sort.
+ *
+ * @package Performant\IndexingStatus
+ */
+
+namespace Performant\IndexingStatus\Admin;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+use Performant\IndexingStatus\Core\Screen as Shell;
+use Performant\IndexingStatus\Lifecycle;
+use Performant\IndexingStatus\LocalCheck\Analyzer;
+use Performant\IndexingStatus\Status;
+use WP_List_Table;
+
+// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- our own table, named by us; every value is prepared.
+
+if ( ! class_exists( 'WP_List_Table' ) ) {
+	require_once ABSPATH . 'wp-admin/includes/class-wp-list-table.php';
+}
+
+/**
+ * Reads one page of rows (plus a total) and the titles of the posts and terms on it.
+ */
+final class PagesTable extends WP_List_Table {
+
+	const PER_PAGE = 50;
+
+	/**
+	 * Query arguments: paged, local, subtype, s, orderby, order.
+	 *
+	 * @var array<string, string>
+	 */
+	private array $query;
+
+	/**
+	 * Titles by "type:id".
+	 *
+	 * @var array<string, string>
+	 */
+	private array $titles = array();
+
+	/**
+	 * Read the page's query arguments.
+	 *
+	 * @param array<string, string> $query The page's query arguments.
+	 */
+	public function __construct( array $query ) {
+		parent::__construct(
+			array(
+				'plural'   => 'pages',
+				'singular' => 'page',
+				'ajax'     => false,
+				'screen'   => 'tools_page_' . Shell::SLUG,
+			)
+		);
+		$this->query = $query + array(
+			'paged'   => '',
+			'local'   => '',
+			'subtype' => '',
+			's'       => '',
+			'orderby' => '',
+			'order'   => '',
+		);
+	}
+
+	/**
+	 * Print the filter form and the table.
+	 */
+	public function render(): void {
+		$this->prepare_items();
+		echo '<form method="get"><input type="hidden" name="page" value="' . esc_attr( Shell::SLUG ) . '"><input type="hidden" name="tab" value="pages">';
+		$this->search_box( __( 'Search URLs', 'performant-indexing-status' ), 'perfindex-search' );
+		$this->display();
+		echo '</form>';
+	}
+
+	/**
+	 * Columns: SPEC F8.
+	 *
+	 * @return array<string, string>
+	 */
+	public function get_columns() {
+		return array(
+			'page'     => __( 'Page', 'performant-indexing-status' ),
+			'local'    => __( 'Local', 'performant-indexing-status' ),
+			'google'   => __( 'Google', 'performant-indexing-status' ),
+			'indexnow' => __( 'IndexNow', 'performant-indexing-status' ),
+			'checked'  => __( 'Checked', 'performant-indexing-status' ),
+		);
+	}
+
+	/**
+	 * Only the check time sorts.
+	 *
+	 * @return array<string, array{0: string, 1: bool}>
+	 */
+	protected function get_sortable_columns() {
+		return array( 'checked' => array( 'checked', true ) );
+	}
+
+	/**
+	 * Read the rows, the total and the titles.
+	 */
+	public function prepare_items(): void {
+		global $wpdb;
+		$this->_column_headers = array( $this->get_columns(), array(), $this->get_sortable_columns(), 'page' );
+
+		$table    = esc_sql( Lifecycle::table() );
+		$where    = $this->where();
+		$paged    = max( 1, (int) $this->query['paged'] );
+		$offset   = ( $paged - 1 ) * self::PER_PAGE;
+		$order_by = $this->order_by();
+
+		$suppressed  = $wpdb->suppress_errors( true );
+		$this->items = (array) $wpdb->get_results(
+			$wpdb->prepare( "SELECT id, url, object_type, object_subtype, object_id, local_status, local_detail, local_checked FROM {$table} WHERE {$where} ORDER BY {$order_by} LIMIT %d OFFSET %d", self::PER_PAGE, $offset ),
+			ARRAY_A
+		);
+		$total       = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE {$where}" );
+		$wpdb->suppress_errors( $suppressed );
+
+		$this->set_pagination_args(
+			array(
+				'total_items' => $total,
+				'per_page'    => self::PER_PAGE,
+			)
+		);
+		$this->load_titles();
+	}
+
+	/**
+	 * The WHERE clause, prepared. Gone rows are never listed.
+	 */
+	private function where(): string {
+		global $wpdb;
+		$where = 'gone = 0';
+		if ( in_array( $this->query['local'], Analyzer::statuses(), true ) ) {
+			$where .= $wpdb->prepare( ' AND local_status = %s', $this->query['local'] );
+		}
+		if ( '' !== $this->query['subtype'] ) {
+			$where .= 'home' === $this->query['subtype']
+				? " AND object_type = 'home'"
+				: $wpdb->prepare( ' AND object_subtype = %s', $this->query['subtype'] );
+		}
+		if ( '' !== $this->query['s'] ) {
+			$where .= $wpdb->prepare( ' AND url LIKE %s', '%' . $wpdb->esc_like( $this->query['s'] ) . '%' );
+		}
+		return $where;
+	}
+
+	/**
+	 * The F1 rank, or the check time when asked.
+	 */
+	private function order_by(): string {
+		if ( 'checked' === $this->query['orderby'] ) {
+			return 'local_checked ' . ( 'asc' === strtolower( $this->query['order'] ) ? 'ASC' : 'DESC' ) . ', id DESC';
+		}
+		return "FIELD( object_type, 'home', 'post', 'term' ), modified DESC, id DESC";
+	}
+
+	/**
+	 * Titles of the posts and terms on this page: one query each, none when there are none.
+	 */
+	private function load_titles(): void {
+		$post_ids = array();
+		$term_ids = array();
+		foreach ( $this->items as $row ) {
+			if ( 'post' === $row['object_type'] ) {
+				$post_ids[] = (int) $row['object_id'];
+			} elseif ( 'term' === $row['object_type'] ) {
+				$term_ids[] = (int) $row['object_id'];
+			}
+		}
+		if ( $post_ids ) {
+			_prime_post_caches( $post_ids, false, false );
+			foreach ( $post_ids as $id ) {
+				$post = get_post( $id );
+				if ( $post ) {
+					$this->titles[ 'post:' . $id ] = $post->post_title;
+				}
+			}
+		}
+		if ( $term_ids ) {
+			foreach ( (array) get_terms(
+				array(
+					'include'    => $term_ids,
+					'hide_empty' => false,
+					'taxonomy'   => get_taxonomies(),
+				)
+			) as $term ) {
+				$this->titles[ 'term:' . $term->term_id ] = $term->name;
+			}
+		}
+	}
+
+	/**
+	 * Local status and type filters, above the table.
+	 *
+	 * @param string $which top or bottom.
+	 */
+	protected function extra_tablenav( $which ): void {
+		if ( 'top' !== $which ) {
+			return;
+		}
+		$counts = Status::counts();
+		echo '<div class="alignleft actions"><label class="screen-reader-text" for="perfindex-local">' . esc_html__( 'Local status', 'performant-indexing-status' ) . '</label><select name="local" id="perfindex-local"><option value="">' . esc_html__( 'All local statuses', 'performant-indexing-status' ) . '</option>';
+		foreach ( Analyzer::statuses() as $status ) {
+			printf( '<option value="%s"%s>%s (%s)</option>', esc_attr( $status ), selected( $this->query['local'], $status, false ), esc_html( Analyzer::label( $status ) ), esc_html( number_format_i18n( $counts[ $status ] ?? 0 ) ) );
+		}
+		echo '</select><label class="screen-reader-text" for="perfindex-subtype">' . esc_html__( 'Type', 'performant-indexing-status' ) . '</label><select name="subtype" id="perfindex-subtype"><option value="">' . esc_html__( 'All types', 'performant-indexing-status' ) . '</option>';
+		foreach ( $this->subtypes() as $slug => $name ) {
+			printf( '<option value="%s"%s>%s</option>', esc_attr( $slug ), selected( $this->query['subtype'], $slug, false ), esc_html( $name ) );
+		}
+		echo '</select>';
+		submit_button( __( 'Filter', 'performant-indexing-status' ), '', 'filter_action', false );
+		echo '</div>';
+	}
+
+	/**
+	 * Types the filter offers: Home page, the public post types and taxonomies (from registration, so no query).
+	 *
+	 * @return array<string, string>
+	 */
+	private function subtypes(): array {
+		$out = array( 'home' => __( 'Home page', 'performant-indexing-status' ) );
+		foreach ( array_merge( get_post_types( array( 'public' => true ), 'objects' ), get_taxonomies( array( 'public' => true ), 'objects' ) ) as $type ) {
+			$out[ $type->name ] = $type->labels->name;
+		}
+		return $out;
+	}
+
+	/**
+	 * The empty state.
+	 */
+	public function no_items(): void {
+		if ( '' !== $this->query['local'] || '' !== $this->query['subtype'] || '' !== $this->query['s'] ) {
+			esc_html_e( 'No pages match these filters.', 'performant-indexing-status' );
+			return;
+		}
+		esc_html_e( 'No pages tracked yet. Check now lists them.', 'performant-indexing-status' );
+	}
+
+	/**
+	 * Title as a link, the URL below it.
+	 *
+	 * @param array<string, mixed> $item A row.
+	 */
+	protected function column_page( $item ): string {
+		$title = 'home' === $item['object_type']
+			? __( 'Home page', 'performant-indexing-status' )
+			: ( $this->titles[ $item['object_type'] . ':' . $item['object_id'] ] ?? '' );
+		if ( '' === $title ) {
+			$title = __( '(no title)', 'performant-indexing-status' );
+		}
+		return '<a href="' . esc_url( $item['url'] ) . '"><strong>' . esc_html( $title ) . '</strong></a><br><span class="perfindex-url">' . esc_html( $item['url'] ) . '</span>';
+	}
+
+	/**
+	 * Label, detail and fix, in plain text.
+	 *
+	 * @param array<string, mixed> $item A row.
+	 */
+	protected function column_local( $item ): string {
+		$out = '<strong>' . esc_html( Analyzer::label( $item['local_status'] ) ) . '</strong>';
+		if ( '' !== $item['local_detail'] ) {
+			$out .= '<br>' . esc_html( $item['local_detail'] );
+		}
+		$fix = Analyzer::fix( $item['local_status'], $item['local_detail'] );
+		return $out . ( '' === $fix ? '' : '<br><em>' . esc_html( $fix ) . '</em>' );
+	}
+
+	/**
+	 * Google: milestone 3 fills it.
+	 */
+	protected function column_google(): string {
+		return esc_html__( 'Not checked', 'performant-indexing-status' );
+	}
+
+	/**
+	 * IndexNow: "Off" until it is switched on; milestone 2 fills the rest.
+	 */
+	protected function column_indexnow(): string {
+		return get_option( 'perfindex_indexnow_on' ) ? '' : esc_html__( 'Off', 'performant-indexing-status' );
+	}
+
+	/**
+	 * The local check's time in the site's format, or a dash.
+	 *
+	 * @param array<string, mixed> $item A row.
+	 */
+	protected function column_checked( $item ): string {
+		if ( empty( $item['local_checked'] ) ) {
+			return '—';
+		}
+		return esc_html( (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) strtotime( $item['local_checked'] . ' UTC' ) ) );
+	}
+}

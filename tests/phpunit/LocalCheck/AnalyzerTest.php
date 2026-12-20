@@ -120,4 +120,23 @@ class AnalyzerTest extends WP_UnitTestCase {
 			Analyzer::password()
 		);
 	}
+
+	public function test_label_and_fix_for_every_status(): void {
+		foreach ( Analyzer::statuses() as $status ) {
+			$this->assertNotSame( '', Analyzer::label( $status ), $status );
+			$this->assertNotSame( $status, Analyzer::label( $status ), $status );
+		}
+		$this->assertSame( 'Not checked', Analyzer::label( 'new' ) );
+		foreach ( array( 'password', 'failed', 'redirect', 'error', 'robots', 'canonical' ) as $status ) {
+			$this->assertNotSame( '', Analyzer::fix( $status, '' ), $status );
+		}
+		$fixes = array();
+		foreach ( array( 'setting', 'meta', 'header' ) as $detail ) {
+			$fixes[] = Analyzer::fix( 'noindex', $detail );
+		}
+		$this->assertCount( 3, array_unique( $fixes ) );
+		$this->assertNotContains( '', $fixes );
+		$this->assertSame( '', Analyzer::fix( 'indexable', '' ) );
+		$this->assertSame( '', Analyzer::fix( 'new', '' ) );
+	}
 }
