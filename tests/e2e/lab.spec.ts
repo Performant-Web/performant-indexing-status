@@ -1,7 +1,7 @@
 import { test, expect } from '@wordpress/e2e-test-utils-playwright';
 import type { APIRequestContext } from '@playwright/test';
 import { testsCli } from './utils/debug-log';
-import { lab, labRobots, seedLab, unseedLab } from './utils/lab';
+import { lab, labIndexNow, labIndexNowSeen, labRobots, seedLab, unseedLab } from './utils/lab';
 
 // The indexing lab's own smoke spec (SPEC §12): each case answers as listed, logged out.
 test.describe( 'Indexing lab', () => {
@@ -91,6 +91,30 @@ test.describe( 'Indexing lab', () => {
 		expect( other.status() ).toBe( 301 );
 		expect( other.headers().location ).toBe( 'https://other.example/robots.txt' );
 		labRobots( 'rules' );
+	} );
+
+	// One POST to api.indexnow.org from inside the site, as the plugin would send it; prints the code or the error.
+	const indexNowPost = ( url: string ): string =>
+		testsCli(
+			`wp eval '$b = wp_json_encode( array( "host" => "example.test", "urlList" => array( "${ url }" ) ) ); ` +
+				`$r = wp_remote_post( "https://api.indexnow.org/indexnow", array( "headers" => array( "Content-Type" => "application/json" ), "body" => $b ) ); ` +
+				`echo is_wp_error( $r ) ? $r->get_error_message() : wp_remote_retrieve_response_code( $r );'`
+		).trim();
+
+	test( 'IndexNow answers follow the mode, and each POST is recorded', async () => {
+		labIndexNow( '429-then-200' );
+		expect( indexNowPost( 'https://example.test/lab-ok/' ) ).toBe( '429' );
+		expect( indexNowPost( 'https://example.test/lab-noindex/' ) ).toBe( '200' );
+		const seen = await labIndexNowSeen();
+		expect( seen.slice( -2 ).map( ( entry ) => entry.body.urlList ) ).toEqual( [
+			[ 'https://example.test/lab-ok/' ],
+			[ 'https://example.test/lab-noindex/' ],
+		] );
+		expect( seen.slice( -1 )[ 0 ].body.host ).toBe( 'example.test' );
+
+		labIndexNow( 'timeout' );
+		expect( indexNowPost( 'https://example.test/lab-ok/' ) ).toBe( 'cURL error 28: Operation timed out after 10001 milliseconds' );
+		labIndexNow( '200' );
 	} );
 
 	test( 'the site can fetch its own home URL from inside the stack', () => {

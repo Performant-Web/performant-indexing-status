@@ -169,3 +169,66 @@ add_filter(
 	10,
 	3
 );
+
+/**
+ * IndexNow (SPEC §12): api.indexnow.org answers by the option `perfindex_lab_indexnow` (default 200). Every
+ * other host passes through untouched. Each POST is recorded in `perfindex_lab_indexnow_seen`, the last 50.
+ */
+add_filter(
+	'pre_http_request',
+	static function ( $preempt, $args, $url ) {
+		$to = wp_parse_url( (string) $url );
+		if ( false !== $preempt || ! is_array( $to ) || 'api.indexnow.org' !== ( $to['host'] ?? '' ) ) {
+			return $preempt;
+		}
+		perfindex_lab_indexnow_record( $args );
+		return perfindex_lab_indexnow_answer( (string) get_option( 'perfindex_lab_indexnow', '200' ) );
+	},
+	5,
+	3
+);
+
+/** Append the request's decoded JSON body to the recording, dropping the oldest beyond 50. */
+function perfindex_lab_indexnow_record( array $args ): void {
+	$body = is_string( $args['body'] ?? null ) ? json_decode( $args['body'], true ) : null;
+	$seen = (array) get_option( 'perfindex_lab_indexnow_seen', array() );
+	$seen[] = array(
+		'time' => time(),
+		'body' => is_array( $body ) ? $body : array(),
+	);
+	update_option( 'perfindex_lab_indexnow_seen', array_slice( $seen, -50 ), false );
+}
+
+/** The answer for a mode, in the shape wp_remote_request() returns; `429-then-200` counts its requests. */
+function perfindex_lab_indexnow_answer( string $mode ) {
+	if ( 'timeout' === $mode ) {
+		return new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 10001 milliseconds' );
+	}
+	$status = 200;
+	if ( '429-then-200' === $mode ) {
+		$count = (int) get_option( 'perfindex_lab_indexnow_count', 0 );
+		update_option( 'perfindex_lab_indexnow_count', $count + 1, false );
+		$status = 0 === $count ? 429 : 200;
+	} elseif ( in_array( $mode, array( '202', '400', '403', '422', '500' ), true ) ) {
+		$status = (int) $mode;
+	}
+	$reasons = array(
+		200 => 'OK',
+		202 => 'Accepted',
+		400 => 'Bad Request',
+		403 => 'Forbidden',
+		422 => 'Unprocessable Entity',
+		429 => 'Too Many Requests',
+		500 => 'Internal Server Error',
+	);
+	return array(
+		'headers'  => array(),
+		'body'     => 400 === $status ? '{"message":"Bad request"}' : '',
+		'response' => array(
+			'code'    => $status,
+			'message' => $reasons[ $status ],
+		),
+		'cookies'  => array(),
+		'filename' => null,
+	);
+}
