@@ -90,6 +90,40 @@ class LifecycleTest extends WP_UnitTestCase {
 		$this->assertTrue( Lifecycle::ensure_table() );
 	}
 
+	public function test_activation_creates_the_event_log_table() {
+		global $wpdb;
+		Lifecycle::activate();
+
+		$log = $wpdb->prefix . 'perfindex_log';
+		$this->assertSame( array( 'id', 'created', 'kind', 'result', 'code', 'message', 'data' ), $wpdb->get_col( 'DESCRIBE ' . $log ) );
+		$indexes = array();
+		foreach ( (array) $wpdb->get_results( 'SHOW INDEX FROM ' . $log, ARRAY_A ) as $row ) {
+			$indexes[ $row['Key_name'] ][ (int) $row['Seq_in_index'] - 1 ] = $row['Column_name'];
+		}
+		ksort( $indexes );
+		$this->assertSame(
+			array(
+				'PRIMARY' => array( 'id' ),
+				'created' => array( 'created' ),
+				'kind'    => array( 'kind', 'id' ),
+			),
+			$indexes
+		);
+	}
+
+	public function test_uninstall_drops_the_event_log_unless_data_is_kept() {
+		global $wpdb;
+		$log = $wpdb->prefix . 'perfindex_log';
+		Lifecycle::activate();
+		update_option( 'perfindex_keep_data', '1', false );
+		Lifecycle::uninstall();
+		$this->assertSame( $log, $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $log ) ) );
+
+		update_option( 'perfindex_keep_data', '', false );
+		Lifecycle::uninstall();
+		$this->assertNull( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $log ) ) );
+	}
+
 	public function test_running_activation_twice_changes_nothing() {
 		Lifecycle::activate();
 		$columns = $this->describe();
@@ -226,6 +260,7 @@ class LifecycleTest extends WP_UnitTestCase {
 
 	private function drop_table(): void {
 		global $wpdb;
+		$wpdb->query( 'DROP TABLE IF EXISTS ' . $wpdb->prefix . 'perfindex_log' );
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . $this->table() );
 	}
 
