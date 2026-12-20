@@ -7,6 +7,7 @@
 
 namespace Performant\IndexingStatus;
 
+use Performant\IndexingStatus\IndexNow\Queue;
 use WP_Post;
 
 // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- our own table; rows change on every save, so nothing is cached.
@@ -23,7 +24,7 @@ final class Urls {
 	 */
 	public static function register(): void {
 		add_action( 'transition_post_status', array( self::class, 'on_transition' ), 10, 3 );
-		add_action( 'deleted_post', array( self::class, 'on_deleted_post' ) );
+		add_action( 'deleted_post', array( self::class, 'on_deleted_post' ), 10, 2 );
 		add_action( 'edited_term', array( self::class, 'on_edited_term' ), 10, 3 );
 		add_action( 'delete_term', array( self::class, 'on_delete_term' ), 10, 3 );
 	}
@@ -171,18 +172,24 @@ final class Urls {
 	}
 
 	/**
-	 * Mark a row gone: it is not checked or pinged any more.
+	 * Mark a row gone: it is not checked any more. With IndexNow on, a row sent before is queued for its removal ping (SPEC F1, F4).
 	 *
 	 * @param int $id Row id.
 	 */
 	public static function mark_gone( int $id ): void {
-		self::update(
-			$id,
-			array(
-				'gone'    => 1,
-				'recheck' => 0,
-			)
-		);
+		global $wpdb;
+		if ( ! Queue::on() ) {
+			self::update(
+				$id,
+				array(
+					'gone'    => 1,
+					'recheck' => 0,
+				)
+			);
+			return;
+		}
+		$table = esc_sql( Lifecycle::table() );
+		$wpdb->query( $wpdb->prepare( "UPDATE {$table} SET gone = 1, recheck = 0, indexnow_state = IF( indexnow_sent IS NULL, indexnow_state, 'queued' ), indexnow_queued = IF( indexnow_sent IS NULL, indexnow_queued, %s ), indexnow_attempts = IF( indexnow_sent IS NULL, indexnow_attempts, 0 ) WHERE id = %d", self::now(), $id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 	}
 
 	/**
@@ -238,18 +245,21 @@ final class Urls {
 	 * @param string  $old_status Old status.
 	 * @param WP_Post $post       The post.
 	 */
-	public static function on_transition( $new_status, $old_status, $post ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+	public static function on_transition( $new_status, $old_status, $post ): void {
 		if ( wp_is_post_revision( $post ) || ! Lifecycle::ensure_table() ) {
 			return;
 		}
 		self::guard(
-			static function () use ( $post ): void {
+			static function () use ( $post, $new_status, $old_status ): void {
+				if ( 'post' === $post->post_type && ( 'publish' === $new_status ) !== ( 'publish' === $old_status ) ) {
+					Queue::home();
+				}
 				if ( self::is_front_page( $post->ID ) ) {
 					if ( 'publish' === $post->post_status ) {
-						self::sync_home_row();
+						self::sync_home_row( true );
 					}
 				} elseif ( self::post_is_tracked( $post ) ) {
-					self::track_post( $post );
+					self::track_post( $post, false, true );
 				} else {
 					$row = self::find_by_object( 'post', $post->ID );
 					if ( $row && ! (int) $row['gone'] ) {
@@ -263,14 +273,18 @@ final class Urls {
 	/**
 	 * A post was deleted for good.
 	 *
-	 * @param int $post_id Post id.
+	 * @param int          $post_id Post id.
+	 * @param WP_Post|null $post    The post, as it was.
 	 */
-	public static function on_deleted_post( $post_id ): void {
+	public static function on_deleted_post( $post_id, $post = null ): void {
 		if ( ! Lifecycle::ensure_table() ) {
 			return;
 		}
 		self::guard(
-			static function () use ( $post_id ): void {
+			static function () use ( $post_id, $post ): void {
+				if ( $post instanceof WP_Post && 'post' === $post->post_type && 'publish' === $post->post_status ) {
+					Queue::home();
+				}
 				$row = self::find_by_object( 'post', (int) $post_id );
 				if ( $row ) {
 					self::mark_gone( (int) $row['id'] );
@@ -294,7 +308,7 @@ final class Urls {
 			static function () use ( $term_id ): void {
 				$row = self::find_by_object( 'term', (int) $term_id );
 				if ( $row ) {
-					self::update( (int) $row['id'], array( 'modified' => self::now() ) + self::recheck_fields() );
+					self::update( (int) $row['id'], array( 'modified' => self::now() ) + Queue::fields() + self::recheck_fields() );
 				}
 			}
 		);
@@ -329,8 +343,9 @@ final class Urls {
 	 *
 	 * @param WP_Post $post       The tracked post.
 	 * @param bool    $ignore_cap Insert even when the table is at the cap.
+	 * @param bool    $queue      Queue the row for IndexNow when it is on: the save hooks do, the inventory never does (SPEC F4).
 	 */
-	public static function track_post( WP_Post $post, bool $ignore_cap = false ): void {
+	public static function track_post( WP_Post $post, bool $ignore_cap = false, bool $queue = false ): void {
 		$url  = (string) get_permalink( $post );
 		$hash = self::hash( $url );
 		$row  = self::find_by_object( 'post', $post->ID );
@@ -343,7 +358,7 @@ final class Urls {
 		$fields = array(
 			'url'      => $url,
 			'modified' => $post->post_modified_gmt && '0000-00-00 00:00:00' !== $post->post_modified_gmt ? $post->post_modified_gmt : self::now(),
-		) + self::recheck_fields();
+		) + ( $queue ? Queue::fields() : array() ) + self::recheck_fields();
 
 		if ( ! $row ) {
 			$row = self::find_by_hash( $hash );
@@ -357,7 +372,7 @@ final class Urls {
 							'object_id'      => $post->ID,
 							'modified'       => $fields['modified'],
 							'local_status'   => '' !== $post->post_password ? 'password' : 'new',
-						) + self::recheck_fields()
+						) + ( $queue ? Queue::fields() : array() ) + self::recheck_fields()
 					);
 				}
 				return;
@@ -383,8 +398,10 @@ final class Urls {
 
 	/**
 	 * Create the home row or update it (the static front page counts as it).
+	 *
+	 * @param bool $queue Queue the row for IndexNow when it is on.
 	 */
-	private static function sync_home_row(): void {
+	private static function sync_home_row( bool $queue = false ): void {
 		global $wpdb;
 		$front = self::front_page_id();
 		$table = esc_sql( Lifecycle::table() );
@@ -401,7 +418,7 @@ final class Urls {
 					'url'         => home_url( '/' ),
 					'object_type' => 'home',
 					'object_id'   => $front,
-				)
+				) + ( $queue ? Queue::fields() : array() )
 			);
 			return;
 		}
@@ -411,7 +428,7 @@ final class Urls {
 				'object_id' => $front,
 				'modified'  => self::now(),
 				'gone'      => 0,
-			) + self::recheck_fields()
+			) + ( $queue ? Queue::fields() : array() ) + self::recheck_fields()
 		);
 	}
 

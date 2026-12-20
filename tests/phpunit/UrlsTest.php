@@ -249,6 +249,30 @@ class UrlsTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * With IndexNow on, a save still costs at most 5 queries of ours, no request, nothing scheduled (SPEC §10).
+	 */
+	public function test_query_budget_with_indexnow_on(): void {
+		update_option( 'perfindex_indexnow_on', 1 );
+		$id    = $this->make();
+		$count = 0;
+		$table = Lifecycle::table();
+		$spy   = function ( $sql ) use ( &$count, $table ) {
+			if ( false !== strpos( $sql, $table ) ) {
+				++$count;
+			}
+			return $sql;
+		};
+		$cron  = substr_count( (string) wp_json_encode( _get_cron_array() ), 'perfindex_' );
+		add_filter( 'query', $spy );
+		$this->change( $id, 'post_title', 'Again' );
+		remove_filter( 'query', $spy );
+		$this->assertGreaterThan( 0, $count );
+		$this->assertLessThanOrEqual( 5, $count );
+		$this->assertSame( 0, $this->http );
+		$this->assertSame( $cron, substr_count( (string) wp_json_encode( _get_cron_array() ), 'perfindex_' ) );
+	}
+
+	/**
 	 * Trimming keeps home, then the newest posts, and drops terms first.
 	 */
 	public function test_trim_to_cap_by_rank(): void {
