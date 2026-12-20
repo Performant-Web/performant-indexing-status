@@ -32,6 +32,8 @@ final class Plugin {
 		Core\Jobs::register_hooks();
 		Urls::register();
 		Rest::register();
+		// Before the main query: the key-file request is answered without any query of ours (SPEC §10).
+		add_action( 'init', array( IndexNow\Key::class, 'serve' ), 0 );
 		if ( is_admin() ) {
 			Core\Screen::register();
 		}
