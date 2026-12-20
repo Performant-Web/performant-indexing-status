@@ -1,8 +1,10 @@
+import { generateKeyPairSync } from 'crypto';
 import { testsCli } from './debug-log';
 
 // The indexing lab (SPEC §12, tests/e2e/fixtures/indexing-lab.php): a dev-only mu-plugin that answers
 // lab pages and /robots.txt, so the local check has every case to meet without a network.
 const PLUGINS = 'wp-content/plugins/performant-indexing-status';
+const FIXTURES = `${ PLUGINS }/tests/e2e/fixtures`;
 
 export const LAB_CASES = [
 	'ok',
@@ -36,8 +38,8 @@ export type RobotsMode = 'rules' | '404' | '403' | '500' | 'redirect-same' | 're
 export function lab( action: 'on' | 'off' ): void {
 	testsCli(
 		action === 'on'
-			? `mkdir -p wp-content/mu-plugins && cp ${ PLUGINS }/tests/e2e/fixtures/indexing-lab.php wp-content/mu-plugins/perfindex-lab.php && { wp option delete perfindex_lab_robots perfindex_lab_robots_googlebot >/dev/null 2>&1; true; }`
-			: 'rm -f wp-content/mu-plugins/perfindex-lab.php; wp option delete perfindex_lab_robots perfindex_lab_robots_googlebot perfindex_lab_indexnow perfindex_lab_indexnow_count perfindex_lab_indexnow_seen >/dev/null 2>&1; true'
+			? `mkdir -p wp-content/mu-plugins && cp ${ FIXTURES }/indexing-lab.php wp-content/mu-plugins/perfindex-lab.php && cp ${ FIXTURES }/indexing-lab-google.php wp-content/mu-plugins/perfindex-lab-google.php && { wp option delete perfindex_lab_robots perfindex_lab_robots_googlebot >/dev/null 2>&1; true; }`
+			: 'rm -f wp-content/mu-plugins/perfindex-lab.php wp-content/mu-plugins/perfindex-lab-google.php; wp option delete perfindex_lab_robots perfindex_lab_robots_googlebot perfindex_lab_indexnow perfindex_lab_indexnow_count perfindex_lab_indexnow_seen perfindex_lab_google_token perfindex_lab_google_token_count perfindex_lab_google_sites perfindex_lab_google_inspect perfindex_lab_google_inspect_count perfindex_lab_google_seen >/dev/null 2>&1; true'
 	);
 }
 
@@ -62,6 +64,55 @@ export function labIndexNow( mode: IndexNowMode ): void {
 export async function labIndexNowSeen(): Promise< IndexNowSeen[] > {
 	const json = testsCli( 'wp option get perfindex_lab_indexnow_seen --format=json 2>/dev/null || echo "[]"' );
 	return JSON.parse( json.trim() || '[]' );
+}
+
+export type GoogleTokenMode = 'issued' | 'refused' | 'timeout';
+export type GoogleSitesMode = 'domain' | 'prefix' | 'two-prefixes' | 'none' | 'api-disabled' | '401' | 'timeout';
+export type GoogleInspectMode = 'pass' | '400' | '401' | '401-once' | '403' | '429' | '500' | 'timeout';
+
+/** How the lab answers Google's token endpoint, the sites list and index:inspect; omitted modes keep their value. */
+export type GoogleModes = { token?: GoogleTokenMode; sites?: GoogleSitesMode; inspect?: GoogleInspectMode };
+
+/** One request the lab answered for a Google host: when, the method and URL, and the decoded body (form fields for the token). */
+export type GoogleSeen = {
+	time: number;
+	method: string;
+	url: string;
+	body: Record< string, unknown >;
+};
+
+/** Set the Google modes and restart the token and inspect counters, so `401-once` and `lab-token-1` start again. */
+export function labGoogle( modes: GoogleModes ): void {
+	const sets = [
+		modes.token ? `wp option update perfindex_lab_google_token ${ modes.token }` : '',
+		modes.sites ? `wp option update perfindex_lab_google_sites ${ modes.sites }` : '',
+		modes.inspect ? `wp option update perfindex_lab_google_inspect ${ modes.inspect }` : '',
+	].filter( Boolean );
+	testsCli( [ ...sets, 'wp option delete perfindex_lab_google_token_count perfindex_lab_google_inspect_count >/dev/null 2>&1; true' ].join( ' && ' ) );
+}
+
+/** What the lab recorded for Google: every request it answered, oldest first (the last 50). */
+export function labGoogleSeen(): GoogleSeen[] {
+	const json = testsCli( 'wp option get perfindex_lab_google_seen --format=json 2>/dev/null || echo "[]"' );
+	return JSON.parse( json.trim() || '[]' );
+}
+
+/**
+ * A service-account JSON for the lab's sites and token calls. The key pair is made at run time, so no private
+ * key is committed (gitleaks, RISK.md); the lab never checks the signature.
+ */
+export function labGoogleKey(): string {
+	const { privateKey } = generateKeyPairSync( 'rsa', {
+		modulusLength: 2048,
+		publicKeyEncoding: { type: 'spki', format: 'pem' },
+		privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+	} );
+	return JSON.stringify( {
+		type: 'service_account',
+		client_email: 'lab@lab-project.iam.gserviceaccount.com',
+		private_key: privateKey,
+		token_uri: 'https://oauth2.googleapis.com/token',
+	} );
 }
 
 /** The extra posts the lab seeds: slug → case. */

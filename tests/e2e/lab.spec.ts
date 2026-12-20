@@ -1,7 +1,7 @@
 import { test, expect } from '@wordpress/e2e-test-utils-playwright';
 import type { APIRequestContext } from '@playwright/test';
 import { testsCli } from './utils/debug-log';
-import { lab, labIndexNow, labIndexNowSeen, labRobots, seedLab, unseedLab } from './utils/lab';
+import { lab, labGoogle, labGoogleKey, labGoogleSeen, labIndexNow, labIndexNowSeen, labRobots, seedLab, unseedLab } from './utils/lab';
 
 // The indexing lab's own smoke spec (SPEC §12): each case answers as listed, logged out.
 test.describe( 'Indexing lab', () => {
@@ -120,6 +120,54 @@ test.describe( 'Indexing lab', () => {
 	test( 'the site can fetch its own home URL from inside the stack', () => {
 		const code = testsCli( `wp eval 'echo wp_remote_retrieve_response_code( wp_safe_remote_get( home_url( "/" ) ) );'` );
 		expect( code.trim() ).toBe( '200' );
+	} );
+
+	// One request from inside the site to a Google host, as the plugin would send it: prints the code and body, or the error.
+	const googleCall = ( method: string, url: string, body = '' ): string =>
+		testsCli(
+			`wp eval '$r = wp_remote_request( "${ url }", array( "method" => "${ method }", "body" => "${ body }" ) ); ` +
+				`echo is_wp_error( $r ) ? $r->get_error_message() : wp_remote_retrieve_response_code( $r ) . " " . wp_remote_retrieve_body( $r );'`
+		).trim();
+	// A JSON body, escaped for the double-quoted PHP string above.
+	const jsonBody = ( value: unknown ): string => JSON.stringify( value ).replace( /"/g, '\\"' );
+	const TOKEN = 'https://oauth2.googleapis.com/token';
+	const SITES = 'https://www.googleapis.com/webmasters/v3/sites';
+	const INSPECT = 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect';
+	const FORM = 'grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=lab.jwt.assertion';
+
+	test( 'Google answers follow their modes, and each request is recorded', () => {
+		labGoogle( { token: 'issued' } );
+		expect( googleCall( 'POST', TOKEN, FORM ) ).toMatch( /^200 .*"access_token":"lab-token-1"/ );
+		labGoogle( { token: 'refused' } );
+		expect( googleCall( 'POST', TOKEN, FORM ) ).toMatch( /^400 .*"invalid_grant"/ );
+		labGoogle( { token: 'timeout' } );
+		expect( googleCall( 'POST', TOKEN, FORM ) ).toBe( 'cURL error 28: Operation timed out after 10001 milliseconds' );
+
+		labGoogle( { sites: 'domain' } );
+		const domain = JSON.parse( googleCall( 'GET', SITES ).replace( /^200 /, '' ) );
+		expect( domain.siteEntry ).toHaveLength( 1 );
+		expect( domain.siteEntry[ 0 ].siteUrl ).toMatch( /^sc-domain:/ );
+		labGoogle( { sites: 'api-disabled' } );
+		expect( googleCall( 'GET', SITES ) ).toMatch( /^403 .*accessNotConfigured/ );
+
+		labGoogle( { inspect: '401-once' } );
+		const url = links.ok;
+		expect( googleCall( 'POST', INSPECT, jsonBody( { inspectionUrl: url, siteUrl: 'sc-domain:example.test' } ) ) ).toMatch( /^401 / );
+		const second = googleCall( 'POST', INSPECT, jsonBody( { inspectionUrl: url, siteUrl: 'sc-domain:example.test' } ) );
+		expect( second ).toMatch( /^200 / );
+		expect( second ).toContain( '"verdict":"PASS"' );
+
+		const seen = labGoogleSeen();
+		expect( seen.slice( -2 ).map( ( entry ) => entry.url ) ).toEqual( [ INSPECT, INSPECT ] );
+		expect( seen.slice( -1 )[ 0 ].method ).toBe( 'POST' );
+		expect( seen.slice( -1 )[ 0 ].body.inspectionUrl ).toBe( url );
+		expect( seen.some( ( entry ) => entry.url === TOKEN && entry.body.grant_type !== undefined ) ).toBe( true );
+
+		const key = JSON.parse( labGoogleKey() );
+		expect( key.type ).toBe( 'service_account' );
+		expect( key.token_uri ).toBe( TOKEN );
+		expect( key.private_key ).toContain( 'BEGIN PRIVATE KEY' );
+		labGoogle( { token: 'issued', sites: 'domain', inspect: 'pass' } );
 	} );
 
 	test( 'with the lab off, a seeded post is a normal post', async () => {

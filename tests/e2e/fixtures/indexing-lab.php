@@ -6,7 +6,7 @@
  * afterwards. The sandbox has no network, so the site itself plays every page the local check meets:
  * a published post whose meta `_perfindex_lab` holds a case key is answered here, with that case's
  * status, headers and a minimal HTML document; /robots.txt follows the option `perfindex_lab_robots`.
- * Recorded answers for IndexNow and Google are added by the milestone 2 and 3 issues, in this file.
+ * The IndexNow answers are in this file; the Google answers are in indexing-lab-google.php, copied beside it.
  *
  * @package Performant\IndexingStatus
  */
