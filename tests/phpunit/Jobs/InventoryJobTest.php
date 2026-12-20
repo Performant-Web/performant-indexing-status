@@ -124,14 +124,83 @@ class InventoryJobTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * F1 criterion 2.
+	 * Give a post a modified time, one minute after 2026-12-01 per $minute; returns the GMT value.
+	 *
+	 * @param int $id     Post id.
+	 * @param int $minute Minutes after the base time.
+	 */
+	private function set_modified( int $id, int $minute ): string {
+		global $wpdb;
+		$gmt = gmdate( 'Y-m-d H:i:s', gmmktime( 0, 0, 0, 12, 1, 2026 ) + 60 * $minute );
+		$wpdb->update(
+			$wpdb->posts,
+			array(
+				'post_modified'     => get_date_from_gmt( $gmt ),
+				'post_modified_gmt' => $gmt,
+			),
+			array( 'ID' => $id )
+		);
+		clean_post_cache( $id );
+		return $gmt;
+	}
+
+	/**
+	 * F1 criterion 2: the rows are the home row and the newest posts, by modified time, up to the cap.
 	 */
 	public function test_cap_keeps_newest_and_counts_all(): void {
-		self::factory()->post->create_many( 25 );
+		$posts = self::factory()->post->create_many( 25 );
+		foreach ( $posts as $i => $id ) {
+			$this->set_modified( $id, $i );
+		}
+		// The hooks would have added rows while the posts were created; the inventory must add them itself.
+		global $wpdb;
+		$wpdb->query( 'DELETE FROM ' . Lifecycle::table() );
 		add_filter( 'perfindex_max_urls', static fn() => 20 );
 		$this->run_inventory();
-		$this->assertCount( 20, $this->rows() );
+		$rows = $this->rows();
+		$this->assertCount( 20, $rows );
+		$this->assertArrayHasKey( home_url( '/' ), $rows );
+		foreach ( array_slice( $posts, -19 ) as $id ) {
+			$this->assertArrayHasKey( get_permalink( $id ), $rows );
+		}
+		foreach ( array_slice( $posts, 0, 6 ) as $id ) {
+			$this->assertArrayNotHasKey( get_permalink( $id ), $rows );
+		}
 		$this->assertSame( 27, Status::state()['total_urls'] );
+	}
+
+	/**
+	 * F1: a full table still takes the newer posts; the trim then removes the oldest rows.
+	 */
+	public function test_full_table_takes_newer_posts(): void {
+		add_filter( 'perfindex_max_urls', static fn() => 20 );
+		$old = self::factory()->post->create_many( 20 );
+		foreach ( $old as $i => $id ) {
+			$gmt = $this->set_modified( $id, $i );
+			Urls::insert(
+				array(
+					'url'            => get_permalink( $id ),
+					'object_type'    => 'post',
+					'object_subtype' => 'post',
+					'object_id'      => $id,
+					'modified'       => $gmt,
+				)
+			);
+		}
+		$new = self::factory()->post->create_many( 5 );
+		foreach ( $new as $i => $id ) {
+			$this->set_modified( $id, 100 + $i );
+		}
+		$this->assertSame( 20, Urls::count_tracked(), 'the hooks cannot add rows at the cap' );
+
+		$this->run_inventory();
+		foreach ( $new as $id ) {
+			$this->assertArrayHasKey( get_permalink( $id ), $this->rows() );
+		}
+		foreach ( array_slice( $old, 0, 6 ) as $id ) {
+			$this->assertArrayNotHasKey( get_permalink( $id ), $this->rows() );
+		}
+		$this->assertSame( 20, Urls::count_tracked() );
 	}
 
 	/**
@@ -200,7 +269,6 @@ class InventoryJobTest extends WP_UnitTestCase {
 	 */
 	public function test_batches_are_bounded_and_chain(): void {
 		self::factory()->post->create_many( 1200 );
-		$started = array();
 		Jobs::register(
 			'dummy',
 			array(
@@ -213,10 +281,16 @@ class InventoryJobTest extends WP_UnitTestCase {
 		delete_option( Jobs::OPTION . 'dummy' );
 		Jobs::start( 'inventory', array( 'then' => 'dummy' ) );
 		Jobs::run_batch( 'inventory' );
-		$this->assertLessThanOrEqual( 500, Jobs::status( 'inventory' )['progress']['done'] );
-		while ( Jobs::run_batch( 'inventory' ) ) {
-			$started[] = 1;
-		}
+		$first = Jobs::status( 'inventory' );
+		$this->assertTrue( $first['running'], 'one batch must not finish 1,200 posts' );
+		$this->assertGreaterThan( 0, $first['progress']['done'] );
+		$this->assertLessThanOrEqual( InventoryJob::BATCH, $first['progress']['done'] );
+
+		$batches = 1;
+		do {
+			++$batches;
+		} while ( Jobs::run_batch( 'inventory' ) );
+		$this->assertGreaterThanOrEqual( 3, $batches );
 		$this->assertTrue( Jobs::status( 'dummy' )['running'] );
 	}
 }

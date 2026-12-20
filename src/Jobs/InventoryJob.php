@@ -151,7 +151,7 @@ final class InventoryJob {
 			$post = get_post( (int) $r->ID );
 			if ( $post && Urls::post_is_tracked( $post ) ) {
 				++$state['total'];
-				self::reconcile_post( $post );
+				self::reconcile_post( $post, $state['total'] <= Urls::max() );
 			}
 		}
 		return count( (array) $rows ) < $limit;
@@ -190,7 +190,7 @@ final class InventoryJob {
 			$url = self::term_url( $term );
 			if ( '' !== $url ) {
 				++$state['total'];
-				self::reconcile_term( $term, $url );
+				self::reconcile_term( $term, $url, $state['total'] <= Urls::max() );
 			}
 		}
 		return count( $terms ) < $limit;
@@ -239,9 +239,10 @@ final class InventoryJob {
 	/**
 	 * Bring a post's row up to date when it is missing or differs.
 	 *
-	 * @param WP_Post $post A tracked post.
+	 * @param WP_Post $post       A tracked post.
+	 * @param bool    $within_cap Whether its place in the walk is within the cap; a missing row is added only then.
 	 */
-	private static function reconcile_post( WP_Post $post ): void {
+	private static function reconcile_post( WP_Post $post, bool $within_cap ): void {
 		$row = Urls::find_by_object( 'post', $post->ID );
 		if ( $row && ! (int) $row['gone']
 			&& Urls::hash( (string) get_permalink( $post ) ) === $row['url_hash']
@@ -250,7 +251,7 @@ final class InventoryJob {
 		) {
 			return;
 		}
-		Urls::track_post( $post );
+		Urls::track_post( $post, $within_cap );
 	}
 
 	/**
@@ -266,7 +267,8 @@ final class InventoryJob {
 			return;
 		}
 		if ( Urls::hash( (string) get_permalink( $post ) ) !== $row['url_hash'] ) {
-			Urls::track_post( $post );
+			// The row already exists and only moved, so it is reconciled whatever the table holds; trim_to_cap settles the count.
+			Urls::track_post( $post, true );
 		}
 	}
 
@@ -281,7 +283,7 @@ final class InventoryJob {
 		if ( '' === $url ) {
 			Urls::mark_gone( (int) $row['id'] );
 		} elseif ( Urls::hash( $url ) !== $row['url_hash'] ) {
-			self::reconcile_term( $term, $url );
+			self::reconcile_term( $term, $url, true );
 		}
 	}
 
@@ -304,10 +306,11 @@ final class InventoryJob {
 	/**
 	 * Add or update a term's row: a moved URL retires the old row, a gone row with the URL is reused.
 	 *
-	 * @param WP_Term $term The term.
-	 * @param string  $url  Its URL.
+	 * @param WP_Term $term       The term.
+	 * @param string  $url        Its URL.
+	 * @param bool    $within_cap Whether its place in the walk is within the cap; a missing row is added only then.
 	 */
-	private static function reconcile_term( WP_Term $term, string $url ): void {
+	private static function reconcile_term( WP_Term $term, string $url, bool $within_cap ): void {
 		$hash = Urls::hash( $url );
 		$row  = Urls::find_by_object( 'term', $term->term_id );
 		if ( $row && $hash === $row['url_hash'] && ! (int) $row['gone'] ) {
@@ -331,7 +334,7 @@ final class InventoryJob {
 					'object_id'      => $term->term_id,
 				)
 			);
-		} elseif ( Urls::count_tracked() < Urls::max() ) {
+		} elseif ( $within_cap ) {
 			Urls::insert(
 				array(
 					'url'            => $url,
