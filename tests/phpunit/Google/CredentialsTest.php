@@ -47,9 +47,9 @@ class CredentialsTest extends WP_UnitTestCase {
 	public function set_up() {
 		parent::set_up();
 		Credentials::disconnect();
-		Credentials::$openssl_override = null;
-		$this->requests                = 0;
-		$this->answer                  = self::reply( 200, '{"access_token":"tok-1"}' );
+		Credentials::set_openssl_for_tests( null );
+		$this->requests = 0;
+		$this->answer   = self::reply( 200, '{"access_token":"tok-1"}' );
 		add_filter(
 			'pre_http_request',
 			function () {
@@ -60,7 +60,7 @@ class CredentialsTest extends WP_UnitTestCase {
 	}
 
 	public function tear_down() {
-		Credentials::$openssl_override = null;
+		Credentials::set_openssl_for_tests( null );
 		parent::tear_down();
 	}
 
@@ -96,7 +96,7 @@ class CredentialsTest extends WP_UnitTestCase {
 	}
 
 	public function test_no_openssl(): void {
-		Credentials::$openssl_override = false;
+		Credentials::set_openssl_for_tests( false );
 		$this->assertSame( 'perfindex_no_openssl', Credentials::connect( $this->file() )->get_error_code() );
 		$this->assertSame( 0, $this->requests );
 	}

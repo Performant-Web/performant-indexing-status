@@ -51,7 +51,7 @@ Yes. `wp performant-indexing check` lists the pages and checks each one on your 
 * In development.
 * WP-CLI: `check`, `list` and `ping`, with exit codes.
 * Google tab: steps to create a service account, paste or upload its key, pick the Search Console property, and Disconnect.
-* Google: the code that checks an uploaded service-account key, signs the token request and caches the token (no screen yet).
+* Google: the code that checks an uploaded service-account key, signs the token request and caches the token (no screen yet). A key that can't sign on this server is reported as such, not as refused by Google.
 * Tools → Indexing Status: the status header, Check now with progress and Cancel, and the Pages tab (filters, search, sort by check time).
 * A background job every 5 minutes re-checks pages that changed since the last check, once a check has run or IndexNow is on, and removes the rows of deleted pages and keeps the table within its cap.
 * IndexNow: `POST /performant-indexing/v1/indexnow` switches automatic submission on or off (off empties the queue and keeps the key) and makes a New key. Nothing is sent by these routes.

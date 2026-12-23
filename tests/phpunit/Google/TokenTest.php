@@ -132,4 +132,20 @@ class TokenTest extends WP_UnitTestCase {
 		$this->answer = self::reply( 200, '{}' );
 		$this->assertSame( 'perfindex_google_unreachable', Token::request( $creds )->get_error_code() );
 	}
+
+	public function test_key_that_cannot_sign_is_reported_before_any_request(): void {
+		$bad    = array(
+			'client_email' => 'a@b.iam.gserviceaccount.com',
+			'private_key'  => 'not a key',
+		);
+		$result = Token::request( $bad );
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( 'perfindex_key_unusable', $result->get_error_code() );
+		$this->assertSame( 400, $result->get_error_data()['status'] );
+		$this->assertStringNotContainsString( 'not a key', $result->get_error_message() );
+		$this->assertStringNotContainsString( 'PRIVATE KEY', $result->get_error_message() );
+		$this->assertCount( 0, $this->requests );
+		$this->assertFalse( get_option( Credentials::OPTION ) );
+		$this->assertFalse( get_transient( Token::TRANSIENT ) );
+	}
 }

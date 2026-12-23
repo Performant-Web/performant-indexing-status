@@ -30,11 +30,21 @@ final class Credentials {
 	public const MAX_BYTES = 16384;
 
 	/**
-	 * Test seam: null means ask PHP; a bool overrides.
+	 * Test seam: null means ask PHP; a bool overrides. Private so product code cannot change it.
 	 *
 	 * @var bool|null
 	 */
-	public static ?bool $openssl_override = null;
+	private static ?bool $openssl_override = null;
+
+	/**
+	 * Tests only: force or clear the openssl check. Not for product code.
+	 *
+	 * @internal
+	 * @param bool|null $on True or false forces the answer; null asks PHP.
+	 */
+	public static function set_openssl_for_tests( ?bool $on ): void {
+		self::$openssl_override = $on;
+	}
 
 	/**
 	 * Whether PHP can sign.
