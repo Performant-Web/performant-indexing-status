@@ -8,6 +8,7 @@
 namespace Performant\IndexingStatus\Tests;
 
 use Performant\IndexingStatus\Core\Jobs;
+use Performant\IndexingStatus\Google\Credentials;
 use Performant\IndexingStatus\IndexNow\Key;
 use Performant\IndexingStatus\Jobs\Drain;
 use Performant\IndexingStatus\Lifecycle;
@@ -31,6 +32,8 @@ class RestTest extends WP_UnitTestCase {
 		delete_option( Status::STATE_OPTION );
 		delete_option( Key::SWITCH_OPTION );
 		delete_option( Key::OPTION );
+		delete_option( Credentials::OPTION );
+		delete_option( Credentials::PROPERTY_OPTION );
 		global $wpdb;
 		$wpdb->query( 'DELETE FROM ' . Lifecycle::table() );
 		delete_option( Jobs::OPTION . 'inventory' );
@@ -118,6 +121,7 @@ class RestTest extends WP_UnitTestCase {
 			'status'   => array( 'GET', '/status' ),
 			'indexnow' => array( 'POST', '/indexnow' ),
 			'ping'     => array( 'POST', '/urls/ping' ),
+			'google'   => array( 'POST', '/check/google' ),
 		);
 	}
 
@@ -370,5 +374,120 @@ class RestTest extends WP_UnitTestCase {
 		$this->assertSame( 500, $response->get_status() );
 		$this->assertSame( 'perfindex_no_table', $response->get_data()['code'] );
 		$this->assertFalse( Jobs::status( 'inventory' )['running'] );
+	}
+
+	/**
+	 * Store a key file's client_email and a chosen property, as F7 leaves them. Starting a check makes no request.
+	 *
+	 * @param bool $with_property Whether the owner has picked a property.
+	 */
+	private function connect_google( bool $with_property = true ): void {
+		$res = openssl_pkey_new( array( 'private_key_bits' => 2048 ) );
+		$pem = '';
+		openssl_pkey_export( $res, $pem );
+		update_option(
+			Credentials::OPTION,
+			(string) wp_json_encode(
+				array(
+					'client_email' => 'svc@p.iam.gserviceaccount.com',
+					'private_key'  => $pem,
+				)
+			),
+			false
+		);
+		if ( $with_property ) {
+			update_option( Credentials::PROPERTY_OPTION, 'sc-domain:example.org', false );
+		}
+	}
+
+	/**
+	 * Dispatch a POST with body parameters.
+	 *
+	 * @param string               $route  Route under the namespace.
+	 * @param array<string, mixed> $params Body parameters.
+	 */
+	private function post_with( string $route, array $params ): \WP_REST_Response {
+		$request = new WP_REST_Request( 'POST', '/performant-indexing/v1' . $route );
+		$request->set_body_params( $params );
+		return rest_do_request( $request );
+	}
+
+	public function test_check_google_starts_and_status_reports_google(): void {
+		$this->connect_google();
+		$response = $this->request( 'POST', '/check/google' );
+		$this->assertSame( 202, $response->get_status() );
+		$this->assertSame( array( 'started' => true ), $response->get_data() );
+		$status = $this->request( 'GET', '/status' )->get_data();
+		$this->assertSame( 'google', $status['running'] );
+		$this->assertSame( 'google', $status['phase'] );
+	}
+
+	public function test_a_second_google_check_or_a_local_check_answers_409_busy(): void {
+		$this->connect_google();
+		$this->request( 'POST', '/check/google' );
+		$again = $this->request( 'POST', '/check/google' );
+		$this->assertSame( 409, $again->get_status() );
+		$this->assertSame( 'perfindex_busy', $again->get_data()['code'] );
+		$local = $this->request( 'POST', '/check' );
+		$this->assertSame( 409, $local->get_status() );
+		$this->assertSame( 'perfindex_busy', $local->get_data()['code'] );
+	}
+
+	public function test_google_check_without_a_key_or_a_property_answers_409_and_makes_no_request(): void {
+		$http   = $this->spy_http();
+		$no_key = $this->request( 'POST', '/check/google' );
+		$this->assertSame( 409, $no_key->get_status() );
+		$this->assertSame( 'perfindex_not_connected', $no_key->get_data()['code'] );
+		$this->connect_google( false );
+		$no_property = $this->request( 'POST', '/check/google' );
+		$this->assertSame( 409, $no_property->get_status() );
+		$this->assertSame( 'perfindex_not_connected', $no_property->get_data()['code'] );
+		$this->assertSame( 0, $http[0] );
+	}
+
+	public function test_urls_inspect_inspects_only_that_row(): void {
+		global $wpdb;
+		$this->connect_google();
+		$this->insert_row( 'other', 'new' );
+		$this->insert_row( 'tracked', 'new' );
+		$id       = (int) $wpdb->insert_id;
+		$response = $this->post_with( '/urls/inspect', array( 'id' => $id ) );
+		$this->assertSame( 202, $response->get_status() );
+		$this->assertSame( array( 'started' => true ), $response->get_data() );
+		$this->assertSame( array( $id ), get_option( Jobs::OPTION . 'inspect' )['state']['ids'] );
+		$this->assertSame( 'google', $this->request( 'GET', '/status' )->get_data()['running'] );
+	}
+
+	public function test_urls_inspect_answers_404_for_an_unknown_or_gone_row(): void {
+		global $wpdb;
+		$this->connect_google();
+		$unknown = $this->post_with( '/urls/inspect', array( 'id' => 999999 ) );
+		$this->assertSame( 404, $unknown->get_status() );
+		$this->assertSame( 'perfindex_no_row', $unknown->get_data()['code'] );
+		$this->insert_row( 'gone', 'new' );
+		$id = (int) $wpdb->insert_id;
+		$wpdb->update( Lifecycle::table(), array( 'gone' => 1 ), array( 'id' => $id ) );
+		$gone = $this->post_with( '/urls/inspect', array( 'id' => $id ) );
+		$this->assertSame( 404, $gone->get_status() );
+		$this->assertSame( 'perfindex_no_row', $gone->get_data()['code'] );
+	}
+
+	/**
+	 * WordPress checks the id before the capability, so the access test sends a valid one.
+	 */
+	public function test_urls_inspect_is_403_for_a_subscriber_and_401_logged_out(): void {
+		global $wpdb;
+		$this->insert_row( 'access', 'new' );
+		$id = (int) $wpdb->insert_id;
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
+		$this->assertSame( 403, $this->post_with( '/urls/inspect', array( 'id' => $id ) )->get_status() );
+		wp_set_current_user( 0 );
+		$this->assertSame( 401, $this->post_with( '/urls/inspect', array( 'id' => $id ) )->get_status() );
+	}
+
+	public function test_urls_inspect_needs_an_id_of_at_least_one(): void {
+		$this->connect_google();
+		$this->assertSame( 400, $this->post_with( '/urls/inspect', array() )->get_status() );
+		$this->assertSame( 400, $this->post_with( '/urls/inspect', array( 'id' => 0 ) )->get_status() );
 	}
 }
