@@ -73,6 +73,9 @@ final class Screen {
 				'queued'  => __( 'Queued %s pages. They are checked and sent within a few minutes.', 'performant-indexing-status' ),
 				'queued1' => __( 'Queued 1 page. It is checked and sent within a few minutes.', 'performant-indexing-status' ),
 				'none'    => __( 'Tick at least one page first.', 'performant-indexing-status' ),
+				'tooBig'  => __( "This file is larger than 16 KB, so it isn't a Google service-account key.", 'performant-indexing-status' ),
+				'pick'    => __( 'Pick the Search Console property for this site:', 'performant-indexing-status' ),
+				'usePick' => __( 'Use this property', 'performant-indexing-status' ),
 			)
 		);
 	}

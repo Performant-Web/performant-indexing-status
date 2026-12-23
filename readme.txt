@@ -30,9 +30,11 @@ Only while you have IndexNow switched on: after a public page is published, upda
 IndexNow terms of use: https://www.indexnow.org/terms
 IndexNow privacy (operated by Microsoft): https://privacy.microsoft.com/privacystatement
 
-= Google sign-in (oauth2.googleapis.com) =
+= Google (oauth2.googleapis.com, www.googleapis.com) =
 
-Only after you upload a Google service-account key and press Connect, and again about once an hour while the connection is in use: the plugin sends oauth2.googleapis.com a signed request (made on your server with PHP's openssl) that names the service account and asks for read-only Search Console access, and gets a short-lived access token back. The private key never leaves your site. The read-only permission is named by a www.googleapis.com address, which only identifies the permission and is never requested. Nothing is sent to us.
+Only when you ask. Saving a Google service-account key, pressing Retry and picking a Search Console property on the Google tab, send requests to Google. Before them, when the saved token is older than 55 minutes, the plugin first asks oauth2.googleapis.com for a new one.
+
+What is sent: to oauth2.googleapis.com, a signed request (made on your server with PHP's openssl) that names the service account and asks for read-only Search Console access, which returns a short-lived access token; to www.googleapis.com, a request for the list of Search Console properties the account can see. The read-only permission is named by a www.googleapis.com address that only identifies the permission. The private key never leaves your site. Nothing is sent to us.
 
 Google APIs terms of service: https://developers.google.com/terms
 Google privacy policy: https://policies.google.com/privacy
@@ -41,6 +43,7 @@ Google privacy policy: https://policies.google.com/privacy
 
 = 0.1.0 =
 * In development.
+* Google tab: steps to create a service account, paste or upload its key, pick the Search Console property, and Disconnect.
 * Google: the code that checks an uploaded service-account key, signs the token request and caches the token (no screen yet).
 * Tools → Indexing Status: the status header, Check now with progress and Cancel, and the Pages tab (filters, search, sort by check time).
 * A background job every 5 minutes re-checks pages that changed since the last check, once a check has run or IndexNow is on, and removes the rows of deleted pages and keeps the table within its cap.
