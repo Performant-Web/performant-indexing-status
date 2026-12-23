@@ -201,6 +201,29 @@ class LifecycleTest extends WP_UnitTestCase {
 		$this->assertNull( $this->table_exists() );
 	}
 
+	/**
+	 * Action Scheduler keeps a group's name in its own table after the actions go; the leftover scan sees it (QUALITY §3.1).
+	 */
+	public function test_uninstall_removes_our_action_scheduler_actions_and_group() {
+		if ( ! function_exists( 'as_enqueue_async_action' ) ) {
+			$this->markTestSkipped( 'Action Scheduler is not loaded (WOOCOMMERCE=on).' );
+		}
+		global $wpdb;
+		Lifecycle::activate();
+		as_enqueue_async_action( 'perfindex_job', array( 'x' ), 'perfindex' );
+		as_schedule_single_action( time() + 3600, 'perfindex_job', array( 'y' ), 'perfindex' );
+		$other = as_enqueue_async_action( 'some_other_hook', array(), 'some_other_group' );
+		$slugs = "SELECT slug FROM {$wpdb->prefix}actionscheduler_groups WHERE slug = 'perfindex'";
+		$this->assertSame( 'perfindex', $wpdb->get_var( $slugs ), 'The group exists before uninstall.' );
+
+		Lifecycle::uninstall();
+
+		$this->assertNull( $wpdb->get_var( $slugs ) );
+		$this->assertSame( array(), as_get_scheduled_actions( array( 'group' => 'perfindex' ), 'ids' ) );
+		$this->assertSame( array( $other ), array_values( as_get_scheduled_actions( array( 'group' => 'some_other_group' ), 'ids' ) ), 'Other plugins\' actions stay.' );
+		as_unschedule_all_actions( '', array(), 'some_other_group' );
+	}
+
 	public function test_uninstall_with_keep_data_keeps_the_table_and_deletes_the_google_key() {
 		Lifecycle::activate();
 		$this->store_everything();

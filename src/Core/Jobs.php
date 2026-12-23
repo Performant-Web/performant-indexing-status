@@ -306,6 +306,39 @@ final class Jobs {
 	}
 
 	/**
+	 * Delete every Action Scheduler action of ours, in any status, and then the group's name (uninstall, SPEC §14).
+	 *
+	 * Action Scheduler keeps a group's name in its own table after its actions go, and has no call to remove it.
+	 * Bounded: a few rounds of 100; whatever is left is cleaned up by Action Scheduler's own retention.
+	 */
+	public static function delete_group(): void {
+		if ( ! function_exists( 'as_get_scheduled_actions' ) || ! class_exists( 'ActionScheduler' ) ) {
+			return;
+		}
+		$store = \ActionScheduler::store();
+		for ( $round = 0; $round < 20; $round++ ) {
+			$ids = as_get_scheduled_actions(
+				array(
+					'group'    => self::GROUP,
+					'per_page' => 100,
+				),
+				'ids'
+			);
+			if ( ! $ids ) {
+				break;
+			}
+			foreach ( $ids as $id ) {
+				$store->delete_action( (int) $id );
+			}
+		}
+		if ( $ids ) {
+			return;
+		}
+		global $wpdb;
+		$wpdb->delete( $wpdb->prefix . 'actionscheduler_groups', array( 'slug' => self::GROUP ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Action Scheduler's own table, no API to remove a group.
+	}
+
+	/**
 	 * Queue the next batch for a Unix time.
 	 *
 	 * @param string $name Job name.

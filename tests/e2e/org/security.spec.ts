@@ -1,33 +1,103 @@
 import { test, expect } from '@wordpress/e2e-test-utils-playwright';
-import { securityProbe } from '../utils/debug-log';
+import type { APIRequestContext } from '@playwright/test';
+import { securityProbe, wpCli } from '../utils/debug-log';
 import { setPluginStatus } from '../utils/main-flow';
+import { submitLoginForm } from '../utils/login';
 
 // Org pain suite, security (QUALITY §3, SPEC §13): every entry point of ours refuses anonymous users,
-// subscribers and requests without a valid nonce, and nothing changes. An empty plugin has none. The
-// PR that adds one (a REST route, an admin-ajax or admin-post action) lists it here and adds its
-// refusals: anonymous, a subscriber with their own valid nonce, and the administrator with a missing
-// or wrong one. tests/e2e/fixtures/security-probe.php lists our hooks and routes, and gives a user's
-// own nonce for an action (`nonce_for`).
-const REST: string[] = [];
+// subscribers and requests without a valid nonce, and nothing changes. The PR that adds one (a REST
+// route, an admin-ajax or admin-post action) lists it here and adds its refusals: anonymous, a
+// subscriber with their own valid nonce, and the administrator with a missing or wrong one.
+// tests/e2e/fixtures/security-probe.php lists our hooks and routes, and gives a user's own nonce for
+// an action (`nonce_for`).
+//
+// The namespace index (`/performant-indexing/v1`) is core's own listing of the routes, public by design;
+// the routes below it are ours, and each takes POST except /status.
+const INDEX = '/performant-indexing/v1';
+const ROUTES: Record< string, 'GET' | 'POST' > = {
+	'/performant-indexing/v1/check': 'POST',
+	'/performant-indexing/v1/check/cancel': 'POST',
+	'/performant-indexing/v1/status': 'GET',
+	'/performant-indexing/v1/indexnow': 'POST',
+	'/performant-indexing/v1/urls/ping': 'POST',
+};
+const REST: string[] = [ INDEX, ...Object.keys( ROUTES ) ].sort();
 const AJAX: string[] = [];
 const ADMIN_POST: string[] = [];
 
+const SUBSCRIBER = 'perfindex-e2e-subscriber';
+const SUBSCRIBER_PASSWORD = 'perfindex-e2e-password';
+
 type Probe = { ajax: string[]; admin_post: string[]; rest: string[]; nonce: string };
+
+// A body that would change something if the request got through: the switch on, a ping of row 1.
+const BODY = { on: true, new_key: true, ids: [ 1 ], failed: true };
+
+/** What a refused request must leave unchanged: the switch, the key and whether a check is running. */
+function snapshot(): string {
+	return [
+		wpCli( 'option get perfindex_indexnow_on' ),
+		wpCli( 'option get perfindex_indexnow_key' ),
+		wpCli( "option list --search='perfindex_job_*' --field=option_name" ),
+	].join( '|' );
+}
+
+async function send( context: APIRequestContext, route: string, method: 'GET' | 'POST', nonce?: string ) {
+	const url = `/?rest_route=${ route }`;
+	const headers = nonce === undefined ? {} : { 'X-WP-Nonce': nonce };
+	return method === 'GET' ? context.get( url, { headers } ) : context.post( url, { headers, data: BODY } );
+}
 
 test.describe( 'Org pain suite: our entry points', () => {
 	test.beforeAll( async ( { requestUtils } ) => {
 		await setPluginStatus( requestUtils, 'active' );
 		securityProbe( 'on' );
+		wpCli( `user create ${ SUBSCRIBER } ${ SUBSCRIBER }@example.com --role=subscriber --user_pass=${ SUBSCRIBER_PASSWORD }` );
 	} );
 
-	test.afterAll( () => securityProbe( 'off' ) );
+	test.afterAll( () => {
+		securityProbe( 'off' );
+		wpCli( `user delete ${ SUBSCRIBER } --yes` );
+	} );
 
 	test( 'are the ones this spec checks', async ( { page } ) => {
 		const response = await page.request.get( '/wp-admin/admin-ajax.php?action=e2e_security_probe' );
 		expect( response.status(), 'the security probe answers' ).toBe( 200 );
 		const found = ( await response.json() ) as Probe;
-		expect( found.rest, 'REST routes of ours (add them to this spec)' ).toEqual( REST );
+		expect( [ ...found.rest ].sort(), 'REST routes of ours (add them to this spec)' ).toEqual( REST );
 		expect( found.ajax, 'admin-ajax actions of ours (add them to this spec)' ).toEqual( AJAX );
 		expect( found.admin_post, 'admin-post actions of ours (add them to this spec)' ).toEqual( ADMIN_POST );
+	} );
+
+	test( 'REST routes refuse anonymous users, subscribers and a missing or wrong nonce, and change nothing', async ( { page, browser, playwright, baseURL } ) => {
+		const before = snapshot();
+
+		// Anonymous: no cookies, so no nonce to send either.
+		const anonymous = await playwright.request.newContext( { baseURL, storageState: { cookies: [], origins: [] } } );
+		for ( const [ route, method ] of Object.entries( ROUTES ) ) {
+			expect( ( await send( anonymous, route, method ) ).status(), `anonymous ${ method } ${ route }` ).toBe( 401 );
+		}
+		await anonymous.dispose();
+
+		// A subscriber, with a valid REST nonce of their own.
+		const subscriberContext = await browser.newContext( { storageState: { cookies: [], origins: [] } } );
+		await submitLoginForm( await subscriberContext.newPage(), SUBSCRIBER, SUBSCRIBER_PASSWORD );
+		const own = await subscriberContext.request.get( '/wp-admin/admin-ajax.php?action=e2e_security_probe&nonce_for=wp_rest' );
+		const nonce = ( ( await own.json() ) as Probe ).nonce;
+		expect( nonce, "the subscriber's own wp_rest nonce" ).not.toBe( '' );
+		for ( const [ route, method ] of Object.entries( ROUTES ) ) {
+			expect( ( await send( subscriberContext.request, route, method, nonce ) ).status(), `subscriber ${ method } ${ route }` ).toBe( 403 );
+		}
+		await subscriberContext.close();
+
+		// The administrator's cookie with no nonce, and with a wrong one: core drops the user, then refuses.
+		for ( const [ route, method ] of Object.entries( ROUTES ) ) {
+			for ( const wrong of [ undefined, 'wrong-nonce' ] ) {
+				const status = ( await send( page.request, route, method, wrong ) ).status();
+				expect( [ 401, 403 ], `administrator without a valid nonce, ${ method } ${ route }` ).toContain( status );
+			}
+		}
+
+		expect( snapshot(), 'the refused requests changed nothing' ).toBe( before );
 	} );
 } );
