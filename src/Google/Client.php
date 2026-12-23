@@ -42,7 +42,7 @@ final class Client {
 					'Authorization' => 'Bearer ' . $token,
 					'Content-Type'  => 'application/json',
 				),
-				'body'        => wp_json_encode(
+				'body'        => (string) wp_json_encode(
 					array(
 						'inspectionUrl' => $url,
 						'siteUrl'       => $site,

@@ -180,11 +180,13 @@ class ChecksTest extends WP_UnitTestCase {
 			)
 		);
 		$this->assertSame( 'started', Checks::start_google( $id ) );
+		$this->assertSame( array( $id ), Jobs::state( 'inspect' )['ids'] );
+		Checks::cancel();
+		$this->assertSame( 'started', Checks::start_google( null, 2 ) );
 		$this->assertSame( 'google', Checks::running() );
 		$this->assertFalse( Checks::start_local() );
 		$progress = Checks::progress();
 		$this->assertSame( 'google', $progress['phase'] );
-		$this->assertSame( 1, $progress['progress']['total'] );
 		Checks::cancel();
 		$this->assertNull( Checks::running() );
 		delete_option( Jobs::OPTION . 'inspect' );

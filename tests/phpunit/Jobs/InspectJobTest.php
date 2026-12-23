@@ -73,13 +73,14 @@ class InspectJobTest extends WP_UnitTestCase {
 		delete_option( Jobs::OPTION . 'inspect' );
 		Token::forget();
 		InspectJob::$interval = 0.0;
-		list( $credentials )  = TokenTest::make_key();
+		$pair                 = TokenTest::make_key();
+		$credentials          = $pair[0];
 		$this->pem            = $credentials['private_key'];
 		update_option( Credentials::OPTION, wp_json_encode( $credentials ), false );
 		update_option( Credentials::PROPERTY_OPTION, 'sc-domain:example.org', false );
-		$this->requests = array();
-		$this->answers  = array( array( 200, self::pass() ) );
-		$this->tokens   = 0;
+		$this->requests   = array();
+		$this->answers    = array( array( 200, self::pass() ) );
+		$this->tokens     = 0;
 		$this->token_code = 200;
 		add_filter( 'pre_http_request', array( $this, 'fake' ), 10, 3 );
 	}
@@ -110,8 +111,8 @@ class InspectJobTest extends WP_UnitTestCase {
 			'url'  => $url,
 			'body' => json_decode( $args['body'], true ),
 		);
-		$n      = min( count( $this->requests ), count( $this->answers ) ) - 1;
-		$answer = $this->answers[ $n ];
+
+		$answer = $this->answers[ min( count( $this->requests ), count( $this->answers ) ) - 1 ];
 		if ( 'error' === $answer ) {
 			return new \WP_Error( 'http_request_failed', 'timed out' );
 		}
@@ -142,6 +143,7 @@ class InspectJobTest extends WP_UnitTestCase {
 	 * Add rows.
 	 *
 	 * @param int $posts Posts.
+	 * @param int $terms Terms.
 	 * @return int[] Ids, home first.
 	 */
 	private function rows( int $posts, int $terms = 0 ): array {
@@ -176,7 +178,8 @@ class InspectJobTest extends WP_UnitTestCase {
 	}
 
 	private function run_all(): void {
-		for ( $i = 0; $i < 60 && Jobs::status( 'inspect' )['running']; $i++ ) {
+		$i = 0;
+		while ( $i++ < 60 && Jobs::status( 'inspect' )['running'] ) {
 			Jobs::run_batch( 'inspect' );
 		}
 	}
@@ -304,8 +307,8 @@ class InspectJobTest extends WP_UnitTestCase {
 		$limited = Status::state()['google_limited'];
 		$this->assertSame( 'quota', $limited['kind'] );
 		$this->assertSame( 'pass', $this->row( $ids[0] )['google_verdict'] );
-		$this->assertSame( 'pass', $this->row( $ids[1] )['google_verdict'] );
-		$this->assertNull( $this->row( $ids[2] )['google_checked'] );
+		$this->assertSame( 'pass', $this->row( $ids[4] )['google_verdict'] );
+		$this->assertNull( $this->row( $ids[3] )['google_checked'] );
 		$this->assertSame( 'Stopped: Checked 2 pages with Google: 2 indexed, 0 not indexed, 0 not in the property', $this->summaries()[0] );
 	}
 

@@ -216,7 +216,7 @@ final class Urls {
 		global $wpdb;
 		$table = esc_sql( Lifecycle::table() );
 		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$table} WHERE gone = 0 " . self::RANK . ' LIMIT %d', max( 0, $limit ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
-		return array_map( 'intval', (array) $ids );
+		return array_values( array_map( 'intval', (array) $ids ) );
 	}
 
 	/**

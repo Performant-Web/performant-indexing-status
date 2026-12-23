@@ -51,10 +51,11 @@ final class InspectJob {
 			$state
 		);
 		$site  = (string) Property::get();
+		$total = count( $ids );
 		$ended = 0;
 		$cut   = false;
 		$first = true;
-		while ( $state['cursor'] < count( $ids ) && $ended < self::BATCH ) {
+		while ( $state['cursor'] < $total && $ended < self::BATCH ) {
 			if ( Jobs::time_left( self::NAME ) <= 0.0 ) {
 				$cut = true;
 				break;
@@ -73,7 +74,7 @@ final class InspectJob {
 				break;
 			}
 		}
-		$finished = $state['stopped'] || ( ! $cut && $state['cursor'] >= count( $ids ) );
+		$finished = $state['stopped'] || ( ! $cut && $state['cursor'] >= $total );
 		if ( $finished && ! Jobs::status( self::NAME )['cancelled'] ) {
 			self::summarise( $state, $state['stopped'] ? 'Stopped: ' : '' );
 		}
@@ -82,7 +83,7 @@ final class InspectJob {
 			'done'     => $finished,
 			'progress' => array(
 				'done'  => $state['cursor'],
-				'total' => count( $ids ),
+				'total' => $total,
 			),
 		);
 	}
