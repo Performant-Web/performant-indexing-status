@@ -9,7 +9,10 @@ namespace Performant\IndexingStatus\Admin;
 
 use Performant\IndexingStatus\Core\Rest;
 use Performant\IndexingStatus\Core\Screen as Shell;
+use Performant\IndexingStatus\Core\Jobs;
+use Performant\IndexingStatus\Google\Property;
 use Performant\IndexingStatus\Jobs\Checks;
+use Performant\IndexingStatus\Jobs\InspectJob;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\Status;
 
@@ -81,13 +84,42 @@ final class Screen {
 		$running = Checks::progress();
 		echo '<div class="perfindex-check" data-running="' . esc_attr( null === $running['running'] ? '0' : '1' ) . '" data-phase="' . esc_attr( (string) $running['phase'] ) . '" data-done="' . esc_attr( (string) $running['progress']['done'] ) . '" data-total="' . esc_attr( (string) $running['progress']['total'] ) . '" style="margin:1em 0">';
 		echo '<button type="button" class="button button-primary perfindex-check-now" hidden>' . esc_html__( 'Check now', 'performant-indexing-status' ) . '</button> ';
+		$connected = 'connected' === Property::state();
+		if ( $connected ) {
+			echo '<button type="button" class="button perfindex-check-google" hidden>' . esc_html__( 'Check with Google', 'performant-indexing-status' ) . '</button> ';
+		}
 		echo '<button type="button" class="button perfindex-cancel" hidden>' . esc_html__( 'Cancel', 'performant-indexing-status' ) . '</button> ';
 		echo '<progress class="perfindex-progress" hidden></progress> ';
 		echo '<span class="perfindex-progress-text" aria-live="polite"></span>';
 		echo '<span class="perfindex-error" aria-live="polite"></span>';
-		echo '<p class="notice notice-success inline perfindex-notice" role="status" hidden></p>';
+		if ( $connected && empty( Status::state()['check_ran'] ) ) {
+			echo '<p class="perfindex-press-first">' . esc_html__( 'Press Check now first: until then only the home page is listed, so Check with Google inspects only that.', 'performant-indexing-status' ) . '</p>';
+		}
+		$done = self::google_done_text();
+		echo '<p class="notice notice-success inline perfindex-notice" role="status"' . ( '' === $done ? ' hidden' : '' ) . '>' . esc_html( $done ) . '</p>';
 		echo '<noscript>' . esc_html__( 'Check now needs JavaScript.', 'performant-indexing-status' ) . '</noscript>';
 		echo '</div>';
+	}
+
+	/**
+	 * What a Google run that finished in the last 5 minutes checked, for the first render after it; else ''.
+	 */
+	private static function google_done_text(): string {
+		$job = Jobs::status( InspectJob::NAME );
+		$at  = empty( $job['finished'] ) ? 0 : (int) strtotime( $job['finished'] . ' UTC' );
+		if ( $job['running'] || $job['cancelled'] || ! $at || time() - $at > 5 * MINUTE_IN_SECONDS ) {
+			return '';
+		}
+		$total = (int) ( $job['progress']['total'] ?? 0 );
+		if ( get_transient( 'perfindex_google_done' ) === (string) $at ) {
+			return '';
+		}
+		set_transient( 'perfindex_google_done', (string) $at, 5 * MINUTE_IN_SECONDS );
+		if ( 200 === $total ) {
+			return __( 'Checked the 200 most recently changed pages', 'performant-indexing-status' );
+		}
+		/* translators: %s: number of pages. */
+		return $total > 1 ? sprintf( __( 'Checked all %s pages with Google', 'performant-indexing-status' ), number_format_i18n( $total ) ) : '';
 	}
 
 	/**

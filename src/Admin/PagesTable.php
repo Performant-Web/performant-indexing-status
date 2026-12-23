@@ -12,7 +12,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 use Performant\IndexingStatus\Core\Screen as Shell;
+use Performant\IndexingStatus\Google\Property;
 use Performant\IndexingStatus\IndexNow\Log;
+use Performant\IndexingStatus\Jobs\Checks;
 use Performant\IndexingStatus\IndexNow\Queue;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\LocalCheck\Analyzer;
@@ -121,7 +123,7 @@ final class PagesTable extends WP_List_Table {
 
 		$suppressed  = $wpdb->suppress_errors( true );
 		$this->items = (array) $wpdb->get_results(
-			$wpdb->prepare( "SELECT id, url, object_type, object_subtype, object_id, local_status, local_detail, local_checked, indexnow_state, indexnow_code, indexnow_detail, indexnow_sent, indexnow_next_try FROM {$table} WHERE {$where} ORDER BY {$order_by} LIMIT %d OFFSET %d", self::PER_PAGE, $offset ),
+			$wpdb->prepare( "SELECT id, url, object_type, object_subtype, object_id, local_status, local_detail, local_checked, google_verdict, google_reason, google_coverage, google_last_crawl, google_canonical, google_user_canonical, google_link, google_checked, indexnow_state, indexnow_code, indexnow_detail, indexnow_sent, indexnow_next_try FROM {$table} WHERE {$where} ORDER BY {$order_by} LIMIT %d OFFSET %d", self::PER_PAGE, $offset ),
 			ARRAY_A
 		);
 		$total       = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE {$where}" );
@@ -278,10 +280,56 @@ final class PagesTable extends WP_List_Table {
 	}
 
 	/**
-	 * Google: milestone 3 fills it.
+	 * Google's answer for the row, in its own words (SPEC F6); never our own claim.
+	 *
+	 * @param array<string, mixed> $item A row.
 	 */
-	protected function column_google(): string {
+	protected function column_google( $item ): string {
+		if ( 'not-in-property' === $item['google_reason'] ) {
+			return esc_html__( "Not checked: Google says this URL isn't part of the connected property", 'performant-indexing-status' );
+		}
+		if ( null !== $item['google_verdict'] ) {
+			return $this->google_result( $item );
+		}
+		if ( 'connected' !== Property::state() ) {
+			return esc_html__( 'Not connected', 'performant-indexing-status' ) . ' <a href="' . esc_url( add_query_arg( array( 'page' => Shell::SLUG, 'tab' => 'google' ), admin_url( 'tools.php' ) ) ) . '">' . esc_html__( 'Connect Google', 'performant-indexing-status' ) . '</a>'; // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing -- short.
+		}
 		return esc_html__( 'Not checked', 'performant-indexing-status' );
+	}
+
+	/**
+	 * Indexed, or Not indexed with Google's coverage text, then the dates.
+	 *
+	 * @param array<string, mixed> $item A row with a verdict.
+	 */
+	private function google_result( array $item ): string {
+		$pass = 'pass' === $item['google_verdict'];
+		$out  = '<strong>' . ( $pass ? esc_html__( 'Indexed', 'performant-indexing-status' ) : esc_html__( 'Not indexed', 'performant-indexing-status' ) ) . '</strong>';
+		if ( ! $pass && ! empty( $item['google_coverage'] ) ) {
+			$out .= '<br>' . esc_html( $item['google_coverage'] );
+		}
+		if ( ! empty( $item['google_checked'] ) ) {
+			/* translators: %s: date and time. */
+			$out .= '<br>' . esc_html( sprintf( __( 'Checked %s', 'performant-indexing-status' ), $this->date( $item['google_checked'] ) ) );
+		}
+		if ( ! empty( $item['google_last_crawl'] ) ) {
+			/* translators: %s: date and time. */
+			$out .= '<br>' . esc_html( sprintf( __( 'Last crawled %s', 'performant-indexing-status' ), $this->date( $item['google_last_crawl'] ) ) );
+		}
+		if ( ! $pass && ! empty( $item['google_canonical'] ) && $item['google_canonical'] !== $item['google_user_canonical'] ) {
+			/* translators: %s: a URL. */
+			$out .= '<br>' . esc_html( sprintf( __( 'Google chose %s', 'performant-indexing-status' ), $item['google_canonical'] ) );
+		}
+		return $out;
+	}
+
+	/**
+	 * A stored UTC time in the site's format.
+	 *
+	 * @param string $utc Stored value.
+	 */
+	private function date( string $utc ): string {
+		return (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) strtotime( $utc . ' UTC' ) );
 	}
 
 	/**
@@ -307,22 +355,30 @@ final class PagesTable extends WP_List_Table {
 	}
 
 	/**
-	 * Send to IndexNow, and Retry on a failed row. Hidden until screen.js runs: they need JavaScript.
+	 * Send to IndexNow, Retry, Check this URL and Open in Search Console. The buttons stay hidden until screen.js runs.
 	 *
 	 * @param array<string, mixed> $item A row.
 	 */
 	private function row_actions_for( array $item ): string {
-		if ( ! Queue::on() ) {
-			return '';
-		}
-		$button  = static function ( string $label ) use ( $item ): string {
-			return '<button type="button" class="button-link perfindex-send" data-id="' . esc_attr( (string) $item['id'] ) . '">' . esc_html( $label ) . '</button>';
+		$button  = static function ( string $label, string $css ) use ( $item ): string {
+			return '<button type="button" class="button-link ' . esc_attr( $css ) . '" data-id="' . esc_attr( (string) $item['id'] ) . '">' . esc_html( $label ) . '</button>';
 		};
-		$actions = array( 'send' => $button( __( 'Send to IndexNow', 'performant-indexing-status' ) ) );
-		if ( 'failed' === $item['indexnow_state'] ) {
-			$actions['retry'] = $button( __( 'Retry', 'performant-indexing-status' ) );
+		$actions = array();
+		if ( Queue::on() ) {
+			$actions['send'] = $button( __( 'Send to IndexNow', 'performant-indexing-status' ), 'perfindex-send' );
+			if ( 'failed' === $item['indexnow_state'] ) {
+				$actions['retry'] = $button( __( 'Retry', 'performant-indexing-status' ), 'perfindex-send' );
+			}
 		}
-		return '<div class="perfindex-actions" hidden>' . $this->row_actions( $actions ) . '</div>';
+		if ( 'connected' === Property::state() && null === Checks::running() ) {
+			$actions['inspect'] = $button( __( 'Check this URL', 'performant-indexing-status' ), 'perfindex-inspect' );
+		}
+		$out = $actions ? '<div class="perfindex-actions" hidden>' . $this->row_actions( $actions ) . '</div>' : '';
+		if ( ! empty( $item['google_link'] ) ) {
+			$link = '<a href="' . esc_url( $item['google_link'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Open in Search Console', 'performant-indexing-status' ) . '</a>';
+			$out .= $this->row_actions( array( 'console' => $link ) );
+		}
+		return $out;
 	}
 
 	/**
@@ -351,9 +407,6 @@ final class PagesTable extends WP_List_Table {
 	 * @param array<string, mixed> $item A row.
 	 */
 	protected function column_checked( $item ): string {
-		if ( empty( $item['local_checked'] ) ) {
-			return '—';
-		}
-		return esc_html( (string) wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) strtotime( $item['local_checked'] . ' UTC' ) ) );
+		return empty( $item['local_checked'] ) ? '—' : esc_html( $this->date( $item['local_checked'] ) );
 	}
 }

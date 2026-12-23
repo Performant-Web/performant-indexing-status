@@ -9,7 +9,9 @@ namespace Performant\IndexingStatus\Tests\Admin;
 
 use Performant\IndexingStatus\Admin\PagesTable;
 use Performant\IndexingStatus\Admin\Screen;
+use Performant\IndexingStatus\Google\Credentials;
 use Performant\IndexingStatus\IndexNow\Key;
+use Performant\IndexingStatus\Jobs\InspectJob;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\Status;
 use WP_UnitTestCase;
@@ -227,5 +229,104 @@ class ScreenTest extends WP_UnitTestCase {
 		);
 		$this->expectExceptionMessage( '403' );
 		Screen::render();
+	}
+
+	/**
+	 * Store a fake key and property, or remove them.
+	 *
+	 * @param bool $on Connected or not.
+	 */
+	private function connect( bool $on ): void {
+		if ( $on ) {
+			update_option( Credentials::OPTION, wp_json_encode( array( 'client_email' => 'a@b.iam.gserviceaccount.com', 'private_key' => 'k' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
+			update_option( Credentials::PROPERTY_OPTION, 'sc-domain:example.org' );
+		} else {
+			delete_option( Credentials::OPTION );
+			delete_option( Credentials::PROPERTY_OPTION );
+		}
+	}
+
+	/**
+	 * Seed a row with Google columns and return the table's HTML.
+	 *
+	 * @param array<string, mixed> $google Columns.
+	 */
+	private function google_cell( array $google ): string {
+		global $wpdb;
+		$this->seed( 1 );
+		$wpdb->update( Lifecycle::table(), $google, array( 'object_type' => 'post' ) );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		ob_start();
+		( new PagesTable( array() ) )->render();
+		return (string) ob_get_clean();
+	}
+
+	public function test_google_column_lines(): void {
+		$this->connect( true );
+		$html = $this->google_cell( array( 'google_verdict' => 'pass', 'google_checked' => '2026-01-02 03:04:05', 'google_last_crawl' => '2026-01-01 00:00:00', 'google_link' => 'https://search.google.com/x?id=1' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
+		$this->assertStringContainsString( '<strong>Indexed</strong>', $html );
+		$this->assertStringContainsString( 'Checked January 2, 2026', $html );
+		$this->assertStringContainsString( 'Last crawled January 1, 2026', $html );
+		$this->assertStringContainsString( 'Open in Search Console', $html );
+		$this->assertStringContainsString( 'Check this URL', $html );
+		$this->assertStringContainsString( 'Not checked', $html, 'the home row was never inspected' );
+	}
+
+	public function test_google_column_not_indexed_and_canonical(): void {
+		$this->connect( true );
+		$html = $this->google_cell( array( 'google_verdict' => 'neutral', 'google_coverage' => 'Odd new state', 'google_canonical' => 'https://e.test/a/', 'google_user_canonical' => 'https://e.test/b/' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
+		$this->assertStringContainsString( 'Not indexed', $html );
+		$this->assertStringContainsString( 'Odd new state', $html );
+		$this->assertStringContainsString( 'Google chose https://e.test/a/', $html );
+		$this->assertStringNotContainsString( 'Open in Search Console', $html );
+	}
+
+	public function test_google_column_not_in_property(): void {
+		$this->connect( true );
+		$html = $this->google_cell( array( 'google_reason' => 'not-in-property' ) );
+		$this->assertStringContainsString( 'Not checked: Google says this URL isn&#039;t part of the connected property', $html );
+	}
+
+	public function test_google_column_and_controls_when_not_connected(): void {
+		$this->connect( false );
+		$html = $this->google_cell( array() );
+		$this->assertStringContainsString( 'Not connected', $html );
+		$this->assertStringContainsString( 'tab=google', $html );
+		$this->assertStringNotContainsString( 'Check this URL', $html );
+		ob_start();
+		Screen::render();
+		$page = (string) ob_get_clean();
+		$this->assertStringNotContainsString( 'Check with Google', $page );
+		$this->assertStringNotContainsString( 'Press Check now first', $page );
+	}
+
+	public function test_check_with_google_button_and_press_first_line(): void {
+		$this->connect( true );
+		$this->seed( 1 );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		ob_start();
+		Screen::render();
+		$page = (string) ob_get_clean();
+		$this->assertStringContainsString( 'Check with Google', $page );
+		$this->assertStringContainsString( 'Press Check now first', $page );
+		Status::update_state( array( 'check_ran' => true ) );
+		ob_start();
+		Screen::render();
+		$this->assertStringNotContainsString( 'Press Check now first', (string) ob_get_clean() );
+	}
+
+	public function test_notice_after_a_finished_200_row_run(): void {
+		$this->connect( true );
+		$this->seed( 1 );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		delete_transient( 'perfindex_google_done' );
+		update_option(
+			'perfindex_job_' . InspectJob::NAME,
+			array_merge( (array) get_option( 'perfindex_job_' . InspectJob::NAME, array() ), array( 'running' => false, 'finished' => gmdate( 'Y-m-d H:i:s' ), 'progress' => array( 'done' => 200, 'total' => 200 ) ) ) // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
+		);
+		ob_start();
+		Screen::render();
+		$page = (string) ob_get_clean();
+		$this->assertStringContainsString( 'Checked the 200 most recently changed pages', $page );
 	}
 }
