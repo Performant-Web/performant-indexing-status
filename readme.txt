@@ -49,10 +49,33 @@ Deleting the plugin on a network cleans each site, 100 at a time, within the one
 
 Yes. `wp performant-indexing check` lists the pages and checks each one on your own site, with a progress bar. `wp performant-indexing list [--local=<status>] [--google=<reason>] [--format=table|json|csv]` prints the tracked pages with their local, Google and IndexNow state. `wp performant-indexing ping <url>...` sends the given tracked URLs to IndexNow now. It exits 0 when it finished, 1 on an error or a failed page, and 2 for a wrong argument or a URL that isn't tracked.
 
+= Does sending a page to IndexNow get it indexed? =
+
+No. IndexNow tells its participating search engines that the page changed. Only Google's own answer on the Pages tab says Indexed.
+
+= Can I use another IndexNow plugin at the same time? =
+
+Use one. Each plugin would send the same pages on its own.
+
+= How do I leave a page out? =
+
+Use the `perfindex_skip_url` filter. A page for which it returns true is never tracked, checked or sent. This example leaves out every URL under /thank-you/:
+
+`add_filter( 'perfindex_skip_url', function ( $skip, $url ) {`
+`	return $skip || false !== strpos( $url, '/thank-you/' );`
+`}, 10, 2 );`
+
+Leaving out pages by patterns on the screen is planned for a later version.
+
+= Why does a page say "Could not check"? =
+
+The plugin's request to the page failed: a timeout, a DNS, TLS or connection error, a 401 or 407 answer, or a robots.txt that answered with a 5xx error. The screen gives the error. For a 401 it says "the host asks for a password before WordPress loads". Often the host blocks requests from the site to itself: see Site Health → Status → loopback requests.
+
 == Changelog ==
 
 = 0.1.0 =
 * In development.
+* FAQ: whether sending a page to IndexNow indexes it, using one IndexNow plugin, leaving a page out, and "Could not check". A test keeps forbidden promise wording and the Indexing API host out of the shipped code and readme.
 * Foot of the screen: a Keep data box, and Copy diagnostics (also in Site Health → Info) with counts, versions and log lines, never a URL or the Google key.
 * Network uninstall cleans every site, and `wp performant-indexing cleanup --network` does it ahead of time for large networks.
 * WP-CLI: `check`, `list` and `ping`, with exit codes.
