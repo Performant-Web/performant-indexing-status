@@ -32,7 +32,7 @@ IndexNow privacy (operated by Microsoft): https://privacy.microsoft.com/privacys
 
 = Google sign-in (oauth2.googleapis.com) =
 
-Only after you upload a Google service-account key and press Connect, and again about once an hour while the connection is in use: the plugin sends oauth2.googleapis.com a signed request (made on your server with PHP's openssl) that names the service account and asks for read-only Search Console access, and gets a short-lived access token back. The private key never leaves your site. The access scope is named by the address https://www.googleapis.com/auth/webmasters.readonly (www.googleapis.com); that address identifies the permission and is not requested. Nothing is sent to us.
+Only after you upload a Google service-account key and press Connect, and again about once an hour while the connection is in use: the plugin sends oauth2.googleapis.com a signed request (made on your server with PHP's openssl) that names the service account and asks for read-only Search Console access, and gets a short-lived access token back. The private key never leaves your site. The read-only permission is named by a www.googleapis.com address, which only identifies the permission and is never requested. Nothing is sent to us.
 
 Google APIs terms of service: https://developers.google.com/terms
 Google privacy policy: https://policies.google.com/privacy
