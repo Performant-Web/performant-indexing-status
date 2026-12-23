@@ -1,6 +1,6 @@
 <?php
 /**
- * Uninstall: removes this site's data, as Lifecycle::uninstall() lists it (SPEC §14).
+ * Uninstall: removes the data of this site, or of every site of a network, as Lifecycle::uninstall() lists it (SPEC §14).
  *
  * @package Performant\IndexingStatus
  */

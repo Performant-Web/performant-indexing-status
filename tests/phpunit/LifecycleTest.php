@@ -266,6 +266,112 @@ class LifecycleTest extends WP_UnitTestCase {
 		$this->assertNull( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $options ) ) );
 	}
 
+	/**
+	 * Three sites, one with "Keep data": a network uninstall cleans all (SPEC §14).
+	 *
+	 * @group multisite
+	 */
+	public function test_network_uninstall_walks_every_site_and_honours_keep_data() {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only.' );
+		}
+		global $wpdb;
+		$ids = $this->three_sites();
+		switch_to_blog( $ids[1] );
+		update_option( 'perfindex_keep_data', '1', false );
+		restore_current_blog();
+
+		Lifecycle::uninstall();
+
+		foreach ( $ids as $i => $id ) {
+			$table = $wpdb->get_blog_prefix( $id ) . 'perfindex_urls';
+			$log   = $wpdb->get_blog_prefix( $id ) . 'perfindex_log';
+			$kept  = 1 === $i;
+			$this->assertSame( $kept ? $table : null, $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) );
+			$this->assertSame( $kept ? $log : null, $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $log ) ) );
+			switch_to_blog( $id );
+			foreach ( array( 'perfindex_indexnow_on', 'perfindex_google_key', 'perfindex_job_inventory', 'perfindex_state' ) as $option ) {
+				$this->assertFalse( get_option( $option ), $option );
+			}
+			$this->assertFalse( get_transient( 'perfindex_robots' ) );
+			$this->assertFalse( wp_next_scheduled( 'perfindex_drain' ) );
+			restore_current_blog();
+		}
+	}
+
+	/**
+	 * A network uninstall on a cleaned network or a later activation.
+	 *
+	 * @group multisite
+	 */
+	public function test_uninstall_walks_no_site_when_cleaned_and_deletes_the_option() {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only.' );
+		}
+		$ids = $this->three_sites();
+		update_site_option( 'perfindex_cleaned', time() );
+
+		Lifecycle::uninstall();
+
+		switch_to_blog( $ids[0] );
+		$this->assertSame( 'x', get_option( 'perfindex_google_key' ) );
+		restore_current_blog();
+		$this->assertFalse( get_site_option( 'perfindex_cleaned', false ) );
+	}
+
+	/**
+	 * A network uninstall on a cleaned network or a later activation.
+	 *
+	 * @group multisite
+	 */
+	public function test_while_cleaned_no_table_is_made_and_activation_clears_it() {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only.' );
+		}
+		global $wpdb;
+		update_site_option( 'perfindex_cleaned', time() );
+		$this->drop_table();
+		delete_option( 'perfindex_db_version' );
+		$this->assertFalse( Lifecycle::ensure_table() );
+		$this->assertFalse( Lifecycle::create_tables() );
+		$this->assertNull( $this->table_exists() );
+
+		$site_id = wp_insert_site(
+			array(
+				'domain' => 'example.org',
+				'path'   => '/perfindex-' . wp_rand() . '/',
+			)
+		);
+		$this->assertNull( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->get_blog_prefix( $site_id ) . 'perfindex_urls' ) ) );
+
+		Lifecycle::activate();
+		$this->assertFalse( get_site_option( 'perfindex_cleaned', false ) );
+		$this->assertSame( $this->table(), $this->table_exists() );
+	}
+
+	/**
+	 * Create two more sites and store data on all three; their ids, the main site first.
+	 *
+	 * @return int[]
+	 */
+	private function three_sites(): array {
+		$ids = array( get_current_blog_id() );
+		for ( $i = 0; $i < 2; $i++ ) {
+			$ids[] = wp_insert_site(
+				array(
+					'domain' => 'example.org',
+					'path'   => '/perfindex-' . wp_rand() . '/',
+				)
+			);
+		}
+		foreach ( $ids as $id ) {
+			switch_to_blog( $id );
+			$this->store_everything();
+			restore_current_blog();
+		}
+		return $ids;
+	}
+
 	private function store_everything(): void {
 		foreach ( array( 'perfindex_indexnow_on', 'perfindex_indexnow_key', 'perfindex_google_key', 'perfindex_google_property', 'perfindex_job_inventory' ) as $option ) {
 			update_option( $option, 'x', false );

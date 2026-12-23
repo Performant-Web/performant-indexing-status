@@ -129,6 +129,16 @@ class StatusTest extends WP_UnitTestCase {
 		$this->assertSame( $fix, $header['fix'] );
 	}
 
+	public function test_the_cleaned_line_is_first_and_red() {
+		update_site_option( 'perfindex_cleaned', time() );
+		Status::update_state( array( 'table_error' => 'x' ) );
+		$header = Status::header();
+		$this->assertSame( 'cleaned', $header['key'] );
+		$this->assertSame( 'red', $header['colour'] );
+		$this->assertSame( "The plugin's data was removed with `wp performant-indexing cleanup --network`. Delete the plugin, or deactivate and activate it again to start over.", $header['text'] );
+		delete_site_option( 'perfindex_cleaned' );
+	}
+
 	public function test_table_error_wins_over_blog_public() {
 		update_option( 'blog_public', '0' );
 		Status::update_state( array( 'table_error' => 'x' ) );
