@@ -33,7 +33,7 @@ class GoogleTabTest extends WP_UnitTestCase {
 
 	public function tear_down() {
 		global $wpdb;
-		Credentials::$openssl_override = null;
+		Credentials::set_openssl_for_tests( null );
 		delete_option( Credentials::OPTION );
 		delete_option( Credentials::PROPERTY_OPTION );
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . Lifecycle::table() );
@@ -61,8 +61,8 @@ class GoogleTabTest extends WP_UnitTestCase {
 	}
 
 	public function test_without_openssl_there_is_no_box_and_no_upload(): void {
-		Credentials::$openssl_override = false;
-		$html                          = $this->html();
+		Credentials::set_openssl_for_tests( false );
+		$html = $this->html();
 		$this->assertStringContainsString( 'PHP has no openssl extension', $html );
 		$this->assertStringNotContainsString( '<textarea', $html );
 		$this->assertStringNotContainsString( 'type="file"', $html );

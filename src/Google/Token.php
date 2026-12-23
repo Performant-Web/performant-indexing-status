@@ -45,7 +45,7 @@ final class Token {
 	 * @param int                  $now         Issue time, Unix seconds.
 	 */
 	public static function sign( array $credentials, int $now ): string {
-		$claims    = (string) wp_json_encode(
+		$claims = (string) wp_json_encode(
 			array(
 				'iss'   => $credentials['client_email'],
 				'scope' => self::SCOPE,
@@ -54,9 +54,15 @@ final class Token {
 				'exp'   => $now + 3600,
 			)
 		);
-		$input     = self::b64( '{"alg":"RS256","typ":"JWT"}' ) . '.' . self::b64( $claims );
+		$input  = self::b64( '{"alg":"RS256","typ":"JWT"}' ) . '.' . self::b64( $claims );
+
+		// Load the key first: a key that won't load would make openssl_sign() raise a PHP warning.
+		$key = openssl_pkey_get_private( $credentials['private_key'] );
+		if ( false === $key ) {
+			return '';
+		}
 		$signature = '';
-		if ( ! openssl_sign( $input, $signature, $credentials['private_key'], OPENSSL_ALGO_SHA256 ) ) {
+		if ( ! openssl_sign( $input, $signature, $key, OPENSSL_ALGO_SHA256 ) ) {
 			return '';
 		}
 		return $input . '.' . self::b64( $signature );
@@ -71,7 +77,8 @@ final class Token {
 	public static function request( array $credentials ) {
 		$jwt = self::sign( $credentials, time() );
 		if ( '' === $jwt ) {
-			return new WP_Error( 'perfindex_google_refused', 'Google rejected this key (it may have been deleted or disabled)' );
+			// Google was never asked, so this is not a refusal by Google. Say what happened on this server.
+			return new WP_Error( 'perfindex_key_unusable', 'This key could not be used to sign in to Google on this server. Create a new JSON key for the service account in Google Cloud and upload it.', array( 'status' => 400 ) );
 		}
 		$response = wp_safe_remote_post(
 			self::TOKEN_URI,
