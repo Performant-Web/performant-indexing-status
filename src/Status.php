@@ -321,6 +321,21 @@ final class Status {
 	}
 
 	/**
+	 * The headline of a Google stop (red: key refused, amber: limit or unreachable), as the header words it; null when none holds.
+	 * The service account's address is left out: the CLI prints this, and Must never 5 keeps it off screens and logs.
+	 */
+	public static function google_text(): ?string {
+		$state = self::state();
+		foreach ( array( 'google_denied_line', 'google_limited_line' ) as $method ) {
+			$line = self::{$method}( $state );
+			if ( null !== $line ) {
+				return $line['text'];
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * Amber: Google's limit for the last day, quota or unreachable (state written by the inspect job). Gone after 24 hours.
 	 *
 	 * @param array<string, mixed> $state The run state.

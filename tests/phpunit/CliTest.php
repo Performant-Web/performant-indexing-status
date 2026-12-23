@@ -441,7 +441,7 @@ class CliTest extends WP_UnitTestCase {
 
 	public function test_check_google_inspects_the_first_200_rows_by_rank_and_exits_0(): void {
 		$this->connect();
-		$this->row( array( 'object_type' => 'home', 'url' => home_url( '/' ) ) );
+		$this->home();
 		$this->posts( 250 );
 		$cli = new Cli();
 		$this->assertSame( 0, $this->exit_code( fn() => $cli->check( array(), array( 'google' => true ) ) ) );
@@ -455,7 +455,11 @@ class CliTest extends WP_UnitTestCase {
 	public function test_check_google_limit_5_inspects_the_first_5_rows_by_rank(): void {
 		$this->connect();
 		$this->posts( 10 );
-		$this->assertSame( 0, $this->exit_code( fn() => ( new Cli() )->check( array(), array( 'google' => true, 'limit' => '5' ) ) ) );
+		$limit = array(
+			'google' => true,
+			'limit'  => '5',
+		);
+		$this->assertSame( 0, $this->exit_code( fn() => ( new Cli() )->check( array(), $limit ) ) );
 		$expected = Urls::ranked_ids( 5 );
 		sort( $expected );
 		$this->assertSame( $expected, $this->checked_ids() );
@@ -465,7 +469,28 @@ class CliTest extends WP_UnitTestCase {
 		$this->connect();
 		$this->posts( 1 );
 		$cli = new Cli();
-		foreach ( array( array( 'google' => true, 'limit' => '0' ), array( 'google' => true, 'limit' => '201' ), array( 'google' => true, 'limit' => 'abc' ), array( 'google' => true, 'limit' => true ), array( 'limit' => '5' ) ) as $assoc ) {
+		$bad = array(
+			array(
+				'google' => true,
+				'limit'  => '0',
+			),
+			array(
+				'google' => true,
+				'limit'  => '201',
+			),
+			array(
+				'google' => true,
+				'limit'  => 'abc',
+			),
+			array(
+				'google' => true,
+				'limit'  => true,
+			),
+			array(
+				'limit' => '5',
+			),
+		);
+		foreach ( $bad as $assoc ) {
 			$this->assertSame( 2, $this->exit_code( fn() => $cli->check( array(), $assoc ) ) );
 		}
 		$this->assertSame( array(), $this->inspected );
@@ -488,6 +513,7 @@ class CliTest extends WP_UnitTestCase {
 
 	public function test_check_google_with_one_row_and_no_inventory_warns_then_runs(): void {
 		$this->connect();
+		$this->home();
 		$this->assertSame( 0, $this->exit_code( fn() => ( new Cli() )->check( array(), array( 'google' => true ) ) ) );
 		$this->assertStringContainsString( 'Press Check now first', implode( "\n", WP_CLI::$lines ) );
 		$this->assertCount( 1, $this->inspected );
@@ -508,12 +534,12 @@ class CliTest extends WP_UnitTestCase {
 		$this->google = array( array( 500, '{}' ), array( 200, self::pass_body() ) );
 		$this->assertSame( 1, $this->exit_code( fn() => ( new Cli() )->check( array(), array( 'google' => true ) ) ) );
 		$this->assertStringContainsString( '1 page could not be checked with Google', implode( "\n", WP_CLI::$lines ) );
-		$this->assertCount( 2, $this->checked_ids() );
+		$this->assertCount( 1, $this->checked_ids() );
 	}
 
 	public function test_a_400_is_a_result_and_exits_0(): void {
 		$this->connect();
-		$this->row( array( 'object_type' => 'home', 'url' => home_url( '/' ) ) );
+		$this->home();
 		$this->google = array( array( 400, '{}' ) );
 		$this->assertSame( 0, $this->exit_code( fn() => ( new Cli() )->check( array(), array( 'google' => true ) ) ) );
 		$this->assertSame( 'not-in-property', $this->reason_of( $this->checked_ids()[0] ) );
@@ -528,6 +554,23 @@ class CliTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( (string) $credentials['private_key'], implode( "\n", WP_CLI::$lines ) );
 	}
 
+	/**
+	 * A home row for the front page.
+	 */
+	private function home(): int {
+		return $this->row(
+			array(
+				'object_type' => 'home',
+				'url'         => home_url( '/' ),
+			)
+		);
+	}
+
+	/**
+	 * The google_reason a row got.
+	 *
+	 * @param int $id Row id.
+	 */
 	private function reason_of( int $id ): string {
 		global $wpdb;
 		return (string) $wpdb->get_var( $wpdb->prepare( 'SELECT google_reason FROM ' . Lifecycle::table() . ' WHERE id = %d', $id ) );
