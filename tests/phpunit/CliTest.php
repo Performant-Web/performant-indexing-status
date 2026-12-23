@@ -260,6 +260,51 @@ class CliTest extends WP_UnitTestCase {
 		$this->assertCount( 1, $this->csv() );
 	}
 
+	public function test_cleanup_without_network_exits_2_and_changes_nothing(): void {
+		update_option( 'perfindex_google_key', 'x', false );
+		$this->assertSame( 2, $this->exit_code( fn() => ( new Cli() )->cleanup( array(), array() ) ) );
+		if ( ! is_multisite() ) {
+			$this->assertSame( 2, $this->exit_code( fn() => ( new Cli() )->cleanup( array(), array( 'network' => true ) ) ) );
+		}
+		$this->assertSame( 'x', get_option( 'perfindex_google_key' ) );
+		$this->assertFalse( get_site_option( 'perfindex_cleaned', false ) );
+	}
+
+	/**
+	 * Cleanup across three sites.
+	 *
+	 * @group multisite
+	 */
+	public function test_cleanup_network_removes_the_data_sets_the_option_and_exits_0(): void {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'Multisite only.' );
+		}
+		global $wpdb;
+		$ids = array( get_current_blog_id() );
+		for ( $i = 0; $i < 2; $i++ ) {
+			$ids[] = wp_insert_site(
+				array(
+					'domain' => 'example.org',
+					'path'   => '/perfindex-' . wp_rand() . '/',
+				)
+			);
+		}
+		foreach ( $ids as $id ) {
+			switch_to_blog( $id );
+			update_option( 'perfindex_google_key', 'x', false );
+			restore_current_blog();
+		}
+		$this->assertSame( 0, $this->exit_code( fn() => ( new Cli() )->cleanup( array(), array( 'network' => true ) ) ) );
+		$this->assertNotFalse( get_site_option( 'perfindex_cleaned', false ) );
+		$this->assertStringContainsString( "Removed the plugin's data from 3 sites. You can now delete the plugin.", (string) end( WP_CLI::$lines ) );
+		foreach ( $ids as $id ) {
+			switch_to_blog( $id );
+			$this->assertFalse( get_option( 'perfindex_google_key' ) );
+			$this->assertNull( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->prefix . 'perfindex_urls' ) ) );
+			restore_current_blog();
+		}
+	}
+
 	public function test_ping_with_indexnow_off_exits_1(): void {
 		$this->assertSame( 1, $this->exit_code( fn() => ( new Cli() )->ping( array( home_url( '/x/' ) ) ) ) );
 		$this->assertStringContainsString( 'IndexNow is off.', implode( "\n", WP_CLI::$lines ) );

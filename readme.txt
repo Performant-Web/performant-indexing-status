@@ -41,6 +41,10 @@ Google privacy policy: https://policies.google.com/privacy
 
 == Frequently Asked Questions ==
 
+= I'm removing the plugin from a large network =
+
+Deleting the plugin on a network cleans each site, 100 at a time, within the one request WordPress gives it. For a network too large for that, run `wp performant-indexing cleanup --network` first: it removes the plugin's data from every site, honouring each site's Keep data, then you can delete the plugin. It exits 1 and names the sites if the database refused one; run it again.
+
 = Can I use it from WP-CLI? =
 
 Yes. `wp performant-indexing check` lists the pages and checks each one on your own site, with a progress bar. `wp performant-indexing list [--local=<status>] [--google=<reason>] [--format=table|json|csv]` prints the tracked pages with their local, Google and IndexNow state. `wp performant-indexing ping <url>...` sends the given tracked URLs to IndexNow now. It exits 0 when it finished, 1 on an error or a failed page, and 2 for a wrong argument or a URL that isn't tracked.
@@ -50,6 +54,7 @@ Yes. `wp performant-indexing check` lists the pages and checks each one on your 
 = 0.1.0 =
 * In development.
 * Foot of the screen: a Keep data box, and Copy diagnostics (also in Site Health → Info) with counts, versions and log lines, never a URL or the Google key.
+* Network uninstall cleans every site, and `wp performant-indexing cleanup --network` does it ahead of time for large networks.
 * WP-CLI: `check`, `list` and `ping`, with exit codes.
 * Google tab: steps to create a service account, paste or upload its key, pick the Search Console property, and Disconnect.
 * Google: the code that checks an uploaded service-account key, signs the token request and caches the token (no screen yet). A key that can't sign on this server is reported as such, not as refused by Google.

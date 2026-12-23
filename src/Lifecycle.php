@@ -21,12 +21,14 @@ final class Lifecycle {
 	const KEEP_OPTION    = 'perfindex_keep_data';
 	const TABLE          = 'perfindex_urls';
 	const LOG_TABLE      = 'perfindex_log';
+	const CLEANED_OPTION = 'perfindex_cleaned';
+	const SITES_PAGE     = 100;
 
 	/**
 	 * Everything uninstall deletes, by kind. Later components add theirs here (SPEC §9's storage table).
 	 */
 	const STORED = array(
-		'options'       => array(
+		'options'         => array(
 			'perfindex_indexnow_on',
 			'perfindex_indexnow_key',
 			'perfindex_db_version',
@@ -35,10 +37,11 @@ final class Lifecycle {
 			'perfindex_state',
 			'perfindex_keep_data',
 		),
-		'option_prefix' => 'perfindex_job_',
-		'transients'    => array( 'perfindex_google_token', 'perfindex_robots' ),
-		'hook_prefix'   => 'perfindex_',
-		'as_group'      => 'perfindex',
+		'network_options' => array( 'perfindex_cleaned' ),
+		'option_prefix'   => 'perfindex_job_',
+		'transients'      => array( 'perfindex_google_token', 'perfindex_robots' ),
+		'hook_prefix'     => 'perfindex_',
+		'as_group'        => 'perfindex',
 	);
 
 	/**
@@ -56,6 +59,8 @@ final class Lifecycle {
 	 * Activation: the table for the current site only, network-wide or not (SPEC §11). No request, no event.
 	 */
 	public static function activate(): void {
+		// Starting over after `cleanup --network`: tables may be made again (SPEC §14).
+		delete_site_option( self::CLEANED_OPTION );
 		if ( self::create_tables() ) {
 			Urls::ensure_home_row();
 		}
@@ -81,6 +86,9 @@ final class Lifecycle {
 	 * Create the table if this site has none yet; whether the table is usable. Never on a front-end load.
 	 */
 	public static function ensure_table(): bool {
+		if ( self::cleaned() ) {
+			return false;
+		}
 		if ( (int) get_option( self::VERSION_OPTION, 0 ) >= self::DB_VERSION ) {
 			return true;
 		}
@@ -92,6 +100,9 @@ final class Lifecycle {
 	 */
 	public static function create_tables(): bool {
 		global $wpdb;
+		if ( self::cleaned() ) {
+			return false;
+		}
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
 		// The error goes to the status header, not to the screen or debug.log (STANDARDS N1).
@@ -117,11 +128,61 @@ final class Lifecycle {
 	}
 
 	/**
-	 * Uninstall for the current site (SPEC §14). The table stays when "Keep data" is ticked;
-	 * the Google key goes regardless. The network walk comes with the multisite milestone.
+	 * Whether `cleanup --network` has already removed the network's data (SPEC §14).
+	 */
+	public static function cleaned(): bool {
+		return false !== get_site_option( self::CLEANED_OPTION, false );
+	}
+
+	/**
+	 * Uninstall (SPEC §14). The table stays when "Keep data" is ticked, on each site; the Google key goes regardless.
+	 * On a network every site is walked, 100 at a time, unless `cleanup --network` already did it. No time check:
+	 * networks too large for one request run that command first.
 	 */
 	public static function uninstall(): void {
-		self::purge( (bool) get_option( self::KEEP_OPTION, false ) );
+		if ( is_multisite() ) {
+			if ( ! self::cleaned() ) {
+				self::purge_sites();
+			}
+		} else {
+			self::purge( (bool) get_option( self::KEEP_OPTION, false ) );
+		}
+		delete_site_option( self::CLEANED_OPTION );
+	}
+
+	/**
+	 * Purge every site of the current network, honouring each site's "Keep data".
+	 *
+	 * @param callable|null $tick Called with no arguments after each site (a progress bar).
+	 * @return int[] The ids of sites whose purge raised a database error.
+	 */
+	public static function purge_sites( ?callable $tick = null ): array {
+		$failed = array();
+		for ( $offset = 0;; $offset += self::SITES_PAGE ) {
+			$ids = get_sites(
+				array(
+					'fields'     => 'ids',
+					'number'     => self::SITES_PAGE,
+					'offset'     => $offset,
+					'network_id' => get_current_network_id(),
+					'orderby'    => 'id',
+					'order'      => 'ASC',
+				)
+			);
+			foreach ( $ids as $id ) {
+				switch_to_blog( (int) $id );
+				if ( ! self::purge( (bool) get_option( self::KEEP_OPTION, false ) ) ) {
+					$failed[] = (int) $id;
+				}
+				restore_current_blog();
+				if ( null !== $tick ) {
+					$tick();
+				}
+			}
+			if ( count( $ids ) < self::SITES_PAGE ) {
+				return $failed;
+			}
+		}
 	}
 
 	/**
@@ -130,6 +191,9 @@ final class Lifecycle {
 	 * @param WP_Site $site The site core has just created.
 	 */
 	public static function initialize_site( WP_Site $site ): void {
+		if ( self::cleaned() ) {
+			return;
+		}
 		switch_to_blog( (int) $site->blog_id );
 		self::create_tables();
 		restore_current_blog();
@@ -179,8 +243,9 @@ final class Lifecycle {
 	 * Delete this site's options, transients and scheduled events, and drop the table unless kept.
 	 *
 	 * @param bool $keep_table Whether the URL rows stay.
+	 * @return bool False when dropping a table raised a database error.
 	 */
-	private static function purge( bool $keep_table ): void {
+	private static function purge( bool $keep_table ): bool {
 		global $wpdb;
 		$job_options = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( self::STORED['option_prefix'] ) . '%' ) );
 		foreach ( array_merge( self::STORED['options'], $job_options ) as $option ) {
@@ -190,12 +255,15 @@ final class Lifecycle {
 			delete_transient( $transient );
 		}
 		self::unschedule();
+		$ok = true;
 		if ( ! $keep_table ) {
 			foreach ( array( self::table(), self::log_table() ) as $name ) {
 				$table = esc_sql( $name );
 				$wpdb->query( "DROP TABLE IF EXISTS {$table}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- our table's name.
+				$ok = $ok && '' === (string) $wpdb->last_error;
 			}
 		}
+		return $ok;
 	}
 
 	/**

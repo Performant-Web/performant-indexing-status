@@ -1,6 +1,6 @@
 <?php
 /**
- * WP-CLI: check, list and ping (SPEC F8).
+ * WP-CLI: check, list, ping and cleanup (SPEC F8).
  *
  * @package Performant\IndexingStatus
  */
@@ -120,6 +120,37 @@ final class Cli {
 		Queue::rows( $ids );
 		Drain::run();
 		$this->report_ping( $ids );
+	}
+
+	/**
+	 * Remove the plugin's data from every site of a network ahead of deleting the plugin (SPEC §14).
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--network]
+	 * : Required. Does for each site what uninstall does, honouring its Keep data.
+	 *
+	 * @param string[]             $args  Positional arguments (none).
+	 * @param array<string, mixed> $assoc network.
+	 */
+	public function cleanup( $args = array(), $assoc = array() ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		if ( ! is_multisite() || empty( $assoc['network'] ) ) {
+			$this->wrong( 'cleanup only runs across a network: use --network on a multisite install. On a single site, deleting the plugin removes its data.' );
+		}
+		$total  = (int) get_sites(
+			array(
+				'network_id' => get_current_network_id(),
+				'count'      => true,
+			)
+		);
+		$bar    = \WP_CLI\Utils\make_progress_bar( 'Cleaning sites', $total );
+		$failed = Lifecycle::purge_sites( fn() => $bar->tick() );
+		$bar->finish();
+		if ( array() !== $failed ) {
+			WP_CLI::error( 'The database refused to remove the data from sites: ' . implode( ', ', $failed ) . '. Run the command again.' );
+		}
+		update_site_option( Lifecycle::CLEANED_OPTION, time() );
+		WP_CLI::success( sprintf( "Removed the plugin's data from %d sites. You can now delete the plugin.", $total ) );
 	}
 
 	/**

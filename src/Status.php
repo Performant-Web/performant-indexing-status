@@ -25,6 +25,7 @@ final class Status {
 	 * milestones 2 and 3 insert theirs at their slots without reordering the rest.
 	 */
 	const LINES = array(
+		'cleaned'        => 'cleaned_line',
 		'table_error'    => 'table_error_line',
 		'blog_public'    => 'blog_public_line',
 		'google_denied'  => 'google_denied_line',
@@ -207,6 +208,23 @@ final class Status {
 	 */
 	public static function forget_counts(): void {
 		self::$counts = null;
+	}
+
+	/**
+	 * Red: `wp performant-indexing cleanup --network` removed the data; no table is made until reactivation.
+	 *
+	 * @param array<string, mixed> $state The run state.
+	 * @return array{colour: string, text: string, fix: string}|null
+	 */
+	private static function cleaned_line( array $state ): ?array { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		if ( ! Lifecycle::cleaned() ) {
+			return null;
+		}
+		return self::line(
+			'red',
+			__( "The plugin's data was removed with `wp performant-indexing cleanup --network`. Delete the plugin, or deactivate and activate it again to start over.", 'performant-indexing-status' ),
+			''
+		);
 	}
 
 	/**
