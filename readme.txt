@@ -30,11 +30,11 @@ Only while you have IndexNow switched on: after a public page is published, upda
 IndexNow terms of use: https://www.indexnow.org/terms
 IndexNow privacy (operated by Microsoft): https://privacy.microsoft.com/privacystatement
 
-= Google (oauth2.googleapis.com, www.googleapis.com, searchconsole.googleapis.com) =
+= Google (oauth2.googleapis.com, www.googleapis.com) =
 
-Only when you ask. Saving a Google service-account key, pressing Retry and picking a Search Console property on the Google tab, and (once available) Check with Google and Check this URL, send requests to Google. Before them, when the saved token is older than 55 minutes, the plugin first asks oauth2.googleapis.com for a new one.
+Only when you ask. Saving a Google service-account key, pressing Retry and picking a Search Console property on the Google tab, send requests to Google. Before them, when the saved token is older than 55 minutes, the plugin first asks oauth2.googleapis.com for a new one.
 
-What is sent: to oauth2.googleapis.com, a signed request (made on your server with PHP's openssl) that names the service account and asks for read-only Search Console access, which returns a short-lived access token; to www.googleapis.com, a request for the list of Search Console properties the account can see; to searchconsole.googleapis.com, the public URLs of your own site to inspect in your own Search Console property. The read-only permission is named by a www.googleapis.com address that only identifies the permission. The private key never leaves your site. Nothing is sent to us.
+What is sent: to oauth2.googleapis.com, a signed request (made on your server with PHP's openssl) that names the service account and asks for read-only Search Console access, which returns a short-lived access token; to www.googleapis.com, a request for the list of Search Console properties the account can see. The read-only permission is named by a www.googleapis.com address that only identifies the permission. The private key never leaves your site. Nothing is sent to us.
 
 Google APIs terms of service: https://developers.google.com/terms
 Google privacy policy: https://policies.google.com/privacy
