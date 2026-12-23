@@ -7,6 +7,7 @@
 
 namespace Performant\IndexingStatus\Tests;
 
+use Performant\IndexingStatus\Google\Credentials;
 use Performant\IndexingStatus\IndexNow\Log;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\Status;
@@ -34,6 +35,7 @@ class StatusTest extends WP_UnitTestCase {
 		global $wpdb;
 		$wpdb->query( 'DELETE FROM ' . Lifecycle::table() );
 		delete_option( Status::STATE_OPTION );
+		delete_option( Credentials::OPTION );
 		update_option( 'blog_public', '1' );
 		Status::forget_counts();
 	}
@@ -224,5 +226,101 @@ class StatusTest extends WP_UnitTestCase {
 		$before = $wpdb->num_queries;
 		Status::header();
 		$this->assertSame( $before + 1, $wpdb->num_queries );
+	}
+
+	/**
+	 * A stored key file, as F7 leaves it; only its client_email is read here.
+	 */
+	private function store_key(): void {
+		$key = array(
+			'client_email' => 'svc@p.iam.gserviceaccount.com',
+			'private_key'  => 'unused',
+		);
+		update_option( Credentials::OPTION, (string) wp_json_encode( $key ), false );
+	}
+
+	/**
+	 * Set a Google limit that Google's answer stored, the given number of seconds ago.
+	 *
+	 * @param string $kind        quota or unreachable.
+	 * @param int    $seconds_ago How long ago the limit was stored.
+	 */
+	private function limited( string $kind, int $seconds_ago ): void {
+		Status::update_state(
+			array(
+				'google_limited' => array(
+					'kind' => $kind,
+					'time' => gmdate( 'Y-m-d H:i:s', time() - $seconds_ago ),
+				),
+			)
+		);
+	}
+
+	public function test_google_denied_with_a_key_is_red_and_names_the_address() {
+		$this->store_key();
+		Status::update_state( array( 'google_denied' => self::LAST_CHECK ) );
+		$header = Status::header();
+		$this->assertSame( 'google_denied', $header['key'] );
+		$this->assertSame( 'red', $header['colour'] );
+		$this->assertSame( 'The key no longer has access to this property', $header['text'] );
+		$this->assertSame( 'In Search Console → Settings → Users and permissions, add svc@p.iam.gserviceaccount.com.', $header['fix'] );
+	}
+
+	public function test_google_denied_is_not_shown_once_the_key_is_gone() {
+		Status::update_state( array( 'google_denied' => self::LAST_CHECK ) );
+		$this->assertNotSame( 'google_denied', Status::header()['key'] );
+	}
+
+	public function test_blog_public_wins_over_google_denied() {
+		$this->store_key();
+		Status::update_state( array( 'google_denied' => self::LAST_CHECK ) );
+		update_option( 'blog_public', '0' );
+		$this->assertSame( 'blog_public', Status::header()['key'] );
+	}
+
+	public function test_google_denied_wins_over_the_cap_line() {
+		$this->store_key();
+		add_filter( 'perfindex_max_urls', fn() => 20 );
+		Status::update_state(
+			array(
+				'google_denied' => self::LAST_CHECK,
+				'total_urls'    => 27,
+			)
+		);
+		$this->assertSame( 'google_denied', Status::header()['key'] );
+	}
+
+	public function test_google_quota_limit_is_amber_for_a_day() {
+		$this->limited( 'quota', HOUR_IN_SECONDS );
+		$header = Status::header();
+		$this->assertSame( 'google_limited', $header['key'] );
+		$this->assertSame( 'amber', $header['colour'] );
+		$this->assertSame( "Google's daily limit for this property is used up (2,000 inspections a day, shared with every tool). Try again tomorrow.", $header['text'] );
+		$this->assertSame( '', $header['fix'] );
+	}
+
+	public function test_google_quota_limit_is_not_shown_after_24_hours() {
+		$this->limited( 'quota', 25 * HOUR_IN_SECONDS );
+		$this->assertNotSame( 'google_limited', Status::header()['key'] );
+	}
+
+	public function test_google_unreachable_limit_says_google_is_not_answering() {
+		$this->limited( 'unreachable', HOUR_IN_SECONDS );
+		$header = Status::header();
+		$this->assertSame( 'google_limited', $header['key'] );
+		$this->assertSame( "Google isn't answering. Try again later.", $header['text'] );
+	}
+
+	public function test_google_limit_wins_over_the_cap_line() {
+		add_filter( 'perfindex_max_urls', fn() => 20 );
+		Status::update_state( array( 'total_urls' => 27 ) );
+		$this->limited( 'quota', HOUR_IN_SECONDS );
+		$this->assertSame( 'google_limited', Status::header()['key'] );
+	}
+
+	public function test_self_unreachable_wins_over_google_limit() {
+		Status::update_state( array( 'self_unreachable' => 'cURL error 7' ) );
+		$this->limited( 'quota', HOUR_IN_SECONDS );
+		$this->assertSame( 'unreachable', Status::header()['key'] );
 	}
 }

@@ -7,6 +7,8 @@
 
 namespace Performant\IndexingStatus;
 
+use Performant\IndexingStatus\Google\Credentials;
+
 // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- our own table, named by us and escaped; nothing from users.
 
 /**
@@ -22,12 +24,14 @@ final class Status {
 	 * milestones 2 and 3 insert theirs at their slots without reordering the rest.
 	 */
 	const LINES = array(
-		'table_error'  => 'table_error_line',
-		'blog_public'  => 'blog_public_line',
-		'indexnow_key' => 'indexnow_key_line',
-		'unreachable'  => 'unreachable_line',
-		'cap'          => 'cap_line',
-		'checked'      => 'checked_line',
+		'table_error'    => 'table_error_line',
+		'blog_public'    => 'blog_public_line',
+		'google_denied'  => 'google_denied_line',
+		'indexnow_key'   => 'indexnow_key_line',
+		'unreachable'    => 'unreachable_line',
+		'google_limited' => 'google_limited_line',
+		'cap'            => 'cap_line',
+		'checked'        => 'checked_line',
 	);
 
 	/**
@@ -182,6 +186,47 @@ final class Status {
 			sprintf( __( 'This site could not reach itself: %s', 'performant-indexing-status' ), $error ),
 			__( 'Your host may block requests from the site to itself. See Site Health → Status → loopback requests.', 'performant-indexing-status' )
 		);
+	}
+
+	/**
+	 * Red: Google answered 403 for the stored key (state written by the inspect job). Shown only while a key is stored, so Disconnect clears it.
+	 *
+	 * @param array<string, mixed> $state The run state.
+	 * @return array{colour: string, text: string, fix: string}|null
+	 */
+	private static function google_denied_line( array $state ): ?array {
+		if ( empty( $state['google_denied'] ) || ! Credentials::has_key() ) {
+			return null;
+		}
+		return self::line(
+			'red',
+			__( 'The key no longer has access to this property', 'performant-indexing-status' ),
+			/* translators: %s: the service account's address, to add as a user in Search Console. */
+			sprintf( __( 'In Search Console → Settings → Users and permissions, add %s.', 'performant-indexing-status' ), (string) Credentials::email() )
+		);
+	}
+
+	/**
+	 * Amber: Google's limit for the last day, quota or unreachable (state written by the inspect job). Gone after 24 hours.
+	 *
+	 * @param array<string, mixed> $state The run state.
+	 * @return array{colour: string, text: string, fix: string}|null
+	 */
+	private static function google_limited_line( array $state ): ?array {
+		$limit = is_array( $state['google_limited'] ?? null ) ? $state['google_limited'] : array();
+		$when  = strtotime( (string) ( $limit['time'] ?? '' ) . ' UTC' );
+		if ( false === $when || time() - $when >= DAY_IN_SECONDS ) {
+			return null;
+		}
+		$texts = array(
+			'quota'       => __( "Google's daily limit for this property is used up (2,000 inspections a day, shared with every tool). Try again tomorrow.", 'performant-indexing-status' ),
+			'unreachable' => __( "Google isn't answering. Try again later.", 'performant-indexing-status' ),
+		);
+		$kind  = (string) ( $limit['kind'] ?? '' );
+		if ( ! isset( $texts[ $kind ] ) ) {
+			return null;
+		}
+		return self::line( 'amber', $texts[ $kind ], '' );
 	}
 
 	/**

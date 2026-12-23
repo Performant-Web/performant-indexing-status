@@ -52,6 +52,29 @@ final class Rest {
 		);
 		Base::route(
 			self::NAMESPACE,
+			'/check/google',
+			array(
+				'methods'  => WP_REST_Server::CREATABLE,
+				'callback' => array( self::class, 'check_google' ),
+			)
+		);
+		Base::route(
+			self::NAMESPACE,
+			'/urls/inspect',
+			array(
+				'methods'  => WP_REST_Server::CREATABLE,
+				'callback' => array( self::class, 'inspect_url' ),
+				'args'     => array(
+					'id' => array(
+						'type'     => 'integer',
+						'minimum'  => 1,
+						'required' => true,
+					),
+				),
+			)
+		);
+		Base::route(
+			self::NAMESPACE,
 			'/check/cancel',
 			array(
 				'methods'  => WP_REST_Server::CREATABLE,
@@ -266,13 +289,62 @@ final class Rest {
 	 */
 	public static function check() {
 		if ( ! Lifecycle::ensure_table() ) {
-			$message = (string) ( Status::state()['table_error'] ?? '' );
-			return Base::error( 'perfindex_no_table', '' !== $message ? $message : __( 'The plugin\'s table could not be created.', 'performant-indexing-status' ), 500 );
+			return self::no_table();
 		}
 		if ( ! Checks::start_local() ) {
 			return Base::error( 'perfindex_busy', __( 'A check is already running.', 'performant-indexing-status' ), 409 );
 		}
 		return new WP_REST_Response( array( 'started' => true ), 202 );
+	}
+
+	/**
+	 * POST /check/google: 202 when started, 409 when a check runs or Google isn't connected, 500 when the table can't exist.
+	 *
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function check_google() {
+		return self::start_google( null );
+	}
+
+	/**
+	 * POST /urls/inspect: one tracked row through Google. Same answers as /check/google; 404 for an unknown or gone row.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function inspect_url( WP_REST_Request $request ) {
+		return self::start_google( (int) $request->get_param( 'id' ) );
+	}
+
+	/**
+	 * Start the Google check, or one row of it, and answer as SPEC §9 says. The result shows in GET /status and the rows.
+	 *
+	 * @param int|null $row_id One row, or null for the first rows by rank.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	private static function start_google( ?int $row_id ) {
+		if ( ! Lifecycle::ensure_table() ) {
+			return self::no_table();
+		}
+		$result = Checks::start_google( $row_id );
+		if ( 'started' === $result ) {
+			return new WP_REST_Response( array( 'started' => true ), 202 );
+		}
+		if ( 'busy' === $result ) {
+			return Base::error( 'perfindex_busy', __( 'A check is already running.', 'performant-indexing-status' ), 409 );
+		}
+		if ( 'not_connected' === $result ) {
+			return Base::error( 'perfindex_not_connected', __( 'Connect Google on the Google tab first.', 'performant-indexing-status' ), 409 );
+		}
+		return Base::error( 'perfindex_no_row', __( "That URL isn't tracked.", 'performant-indexing-status' ), 404 );
+	}
+
+	/**
+	 * The 500 for a check route when the table can't be created; the message is the one the status header shows.
+	 */
+	private static function no_table(): WP_Error {
+		$message = (string) ( Status::state()['table_error'] ?? '' );
+		return Base::error( 'perfindex_no_table', '' !== $message ? $message : __( 'The plugin\'s table could not be created.', 'performant-indexing-status' ), 500 );
 	}
 
 	/**
