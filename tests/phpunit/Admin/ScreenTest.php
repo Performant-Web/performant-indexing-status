@@ -216,6 +216,21 @@ class ScreenTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_foot_renders_the_keep_data_box_and_diagnostics(): void {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		ob_start();
+		Screen::render();
+		$html = (string) ob_get_clean();
+		$this->assertMatchesRegularExpression( '/<input type="checkbox" class="perfindex-keep-data" disabled>/', $html );
+		$this->assertStringContainsString( '<textarea readonly', $html );
+		$this->assertStringContainsString( 'Copy diagnostics', $html );
+		update_option( 'perfindex_keep_data', '1', false );
+		ob_start();
+		Screen::render();
+		$this->assertStringContainsString( 'perfindex-keep-data" disabled checked=\'checked\'', (string) ob_get_clean() );
+		delete_option( 'perfindex_keep_data' );
+	}
+
 	public function test_subscriber_is_refused(): void {
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
 		$handler = static function ( $message, $title, $args ) {

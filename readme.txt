@@ -49,6 +49,7 @@ Yes. `wp performant-indexing check` lists the pages and checks each one on your 
 
 = 0.1.0 =
 * In development.
+* Foot of the screen: a Keep data box, and Copy diagnostics (also in Site Health → Info) with counts, versions and log lines, never a URL or the Google key.
 * WP-CLI: `check`, `list` and `ping`, with exit codes.
 * Google tab: steps to create a service account, paste or upload its key, pick the Search Console property, and Disconnect.
 * Google: the code that checks an uploaded service-account key, signs the token request and caches the token (no screen yet). A key that can't sign on this server is reported as such, not as refused by Google.
