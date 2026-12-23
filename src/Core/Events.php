@@ -112,6 +112,18 @@ final class Events {
 	}
 
 	/**
+	 * Failed entries of one kind written since a time (UTC): how a run counts its failed calls for its exit code.
+	 *
+	 * @param string $kind  What wrote them.
+	 * @param string $since The run's start, Y-m-d H:i:s in UTC.
+	 */
+	public static function failed_since( string $kind, string $since ): int {
+		global $wpdb;
+		$table = esc_sql( Lifecycle::log_table() );
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE kind = %s AND result = 'failed' AND created >= %s", $kind, $since ) );
+	}
+
+	/**
 	 * One DELETE: entries past the age limit and entries outside the newest MAX_ENTRIES.
 	 *
 	 * @param int $newest The id just inserted, the highest there is.

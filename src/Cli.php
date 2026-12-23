@@ -7,11 +7,13 @@
 
 namespace Performant\IndexingStatus;
 
+use Performant\IndexingStatus\Core\Events;
 use Performant\IndexingStatus\Core\Jobs;
 use Performant\IndexingStatus\IndexNow\Log;
 use Performant\IndexingStatus\IndexNow\Queue;
 use Performant\IndexingStatus\Jobs\Checks;
 use Performant\IndexingStatus\Jobs\Drain;
+use Performant\IndexingStatus\Jobs\InspectJob;
 use Performant\IndexingStatus\LocalCheck\Analyzer;
 use WP_CLI;
 
@@ -39,12 +41,28 @@ final class Cli {
 	const CHUNK = 1000;
 
 	/**
-	 * Run the inventory and the local check to the end in this process.
+	 * Run the inventory and the local check to the end in this process; with --google, the Google check (SPEC F8).
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--google]
+	 * : Run the Google check instead: the first rows by rank, one request a second.
+	 *
+	 * [--limit=<n>]
+	 * : With --google only: how many rows to check, 1 to 200. Default 200.
 	 *
 	 * @param string[]             $args  Positional arguments (none).
-	 * @param array<string, mixed> $assoc Flags (none yet).
+	 * @param array<string, mixed> $assoc google and limit.
 	 */
 	public function check( $args = array(), $assoc = array() ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		$google = isset( $assoc['google'] );
+		if ( isset( $assoc['limit'] ) && ( ! $google || ! self::is_limit( $assoc['limit'] ) ) ) {
+			$this->wrong( $google ? '--limit must be a whole number from 1 to 200.' : '--limit applies to --google only.' );
+		}
+		if ( $google ) {
+			$this->check_google( (int) ( $assoc['limit'] ?? 200 ) );
+			return;
+		}
 		$this->require_table();
 		if ( ! Checks::start_local() ) {
 			WP_CLI::error( 'A check is already running.' );
@@ -71,6 +89,71 @@ final class Cli {
 			$bar->finish();
 		}
 		$this->report_check( $started );
+	}
+
+	/**
+	 * Run the Google check to the end in this process, with a progress bar, and say how it went.
+	 *
+	 * @param int $limit Rows to check, 1 to 200.
+	 */
+	private function check_google( int $limit ): void {
+		$this->require_table();
+		$result = Checks::start_google( null, $limit );
+		if ( 'busy' === $result ) {
+			WP_CLI::error( 'A check is already running.' );
+		}
+		if ( 'not_connected' === $result ) {
+			WP_CLI::error( 'Google is not connected. Connect it on the Google tab: Tools → Indexing Status → Google.' );
+		}
+		$ids = (array) ( Jobs::state( InspectJob::NAME )['ids'] ?? array() );
+		if ( 1 === count( $ids ) && empty( Status::state()['check_ran'] ) ) {
+			WP_CLI::warning( 'Press Check now first: until then only the home page is listed, so Check with Google inspects only that.' );
+		}
+		$bar = \WP_CLI\Utils\make_progress_bar( 'Checking with Google', count( $ids ) );
+
+		$ticked = 0;
+		do {
+			$more = Jobs::run_batch( InspectJob::NAME );
+			$done = (int) Jobs::status( InspectJob::NAME )['progress']['done'];
+			if ( $done > $ticked ) {
+				$bar->tick( $done - $ticked );
+				$ticked = $done;
+			}
+		} while ( $more );
+		$bar->finish();
+		$this->report_google();
+	}
+
+	/**
+	 * Say how the Google check went. Exit 1 when Google stopped it or a call failed; the Google line is the header's own words.
+	 */
+	private function report_google(): void {
+		$job   = Jobs::status( InspectJob::NAME );
+		$state = Jobs::state( InspectJob::NAME );
+		if ( null !== $job['last_error'] ) {
+			WP_CLI::error( 'The Google check stopped: ' . $job['last_error'] );
+		}
+		if ( ! empty( $state['stopped'] ) ) {
+			WP_CLI::error( Status::google_text() ?? 'The Google check stopped; see the event log entries.' );
+		}
+		$failed = Events::failed_since( 'google', (string) $job['started'] );
+		if ( $failed > 0 ) {
+			WP_CLI::error( sprintf( '%d %s could not be checked with Google; see the event log entries.', $failed, 1 === $failed ? 'page' : 'pages' ) );
+		}
+		$counts  = (array) ( $state['counts'] ?? array() );
+		$indexed = (int) ( $counts['indexed'] ?? 0 );
+		$not     = (int) ( $counts['not_indexed'] ?? 0 );
+		$missing = (int) ( $counts['missing'] ?? 0 );
+		WP_CLI::success( sprintf( 'Checked %d pages with Google: %d indexed, %d not indexed, %d not in the property', $indexed + $not + $missing, $indexed, $not, $missing ) );
+	}
+
+	/**
+	 * Whether a --limit value is a whole number from 1 to 200. A bare --limit (true) is not.
+	 *
+	 * @param mixed $value The flag's value.
+	 */
+	private static function is_limit( $value ): bool {
+		return is_string( $value ) && 1 === preg_match( '/^\d+$/', $value ) && (int) $value >= 1 && (int) $value <= 200;
 	}
 
 	/**

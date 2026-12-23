@@ -47,7 +47,7 @@ Deleting the plugin on a network cleans each site, 100 at a time, within the one
 
 = Can I use it from WP-CLI? =
 
-Yes. `wp performant-indexing check` lists the pages and checks each one on your own site, with a progress bar. `wp performant-indexing list [--local=<status>] [--google=<reason>] [--format=table|json|csv]` prints the tracked pages with their local, Google and IndexNow state. `wp performant-indexing ping <url>...` sends the given tracked URLs to IndexNow now. It exits 0 when it finished, 1 on an error or a failed page, and 2 for a wrong argument or a URL that isn't tracked.
+Yes. `wp performant-indexing check` lists the pages and checks each one on your own site, with a progress bar. `wp performant-indexing check --google [--limit=<n>]` checks the first `n` tracked pages (1 to 200, default 200) with Google, the same as the Check with Google button. It exits 1 when Google stops the check or a page can't be checked, and 2 for a wrong `--limit`. `wp performant-indexing list [--local=<status>] [--google=<reason>] [--format=table|json|csv]` prints the tracked pages with their local, Google and IndexNow state. `wp performant-indexing ping <url>...` sends the given tracked URLs to IndexNow now. It exits 0 when it finished, 1 on an error or a failed page, and 2 for a wrong argument or a URL that isn't tracked.
 
 = Does sending a page to IndexNow get it indexed? =
 
@@ -78,7 +78,7 @@ The plugin's request to the page failed: a timeout, a DNS, TLS or connection err
 * FAQ: whether sending a page to IndexNow indexes it, using one IndexNow plugin, leaving a page out, and "Could not check". A test keeps forbidden promise wording and the Indexing API host out of the shipped code and readme.
 * Foot of the screen: a Keep data box, and Copy diagnostics (also in Site Health → Info) with counts, versions and log lines, never a URL or the Google key.
 * Network uninstall cleans every site, and `wp performant-indexing cleanup --network` does it ahead of time for large networks.
-* WP-CLI: `check`, `list` and `ping`, with exit codes.
+* WP-CLI: `check` (with `--google` and `--limit`), `list` and `ping`, with exit codes.
 * Google tab: steps to create a service account, paste or upload its key, pick the Search Console property, and Disconnect.
 * Google: the code that checks an uploaded service-account key, signs the token request and caches the token (no screen yet). A key that can't sign on this server is reported as such, not as refused by Google.
 * Tools → Indexing Status: the status header, Check now with progress and Cancel, and the Pages tab (filters, search, sort by check time).
