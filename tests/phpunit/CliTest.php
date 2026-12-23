@@ -9,13 +9,17 @@ namespace Performant\IndexingStatus\Tests;
 
 use Performant\IndexingStatus\Cli;
 use Performant\IndexingStatus\Core\Jobs;
+use Performant\IndexingStatus\Google\Credentials;
+use Performant\IndexingStatus\Google\Token;
 use Performant\IndexingStatus\IndexNow\Key;
 use Performant\IndexingStatus\IndexNow\Sender;
 use Performant\IndexingStatus\Jobs\Drain;
+use Performant\IndexingStatus\Jobs\InspectJob;
 use Performant\IndexingStatus\Jobs\LocalCheckJob;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\Status;
 use Performant\IndexingStatus\Urls;
+use Performant\IndexingStatus\Tests\Google\TokenTest;
 use WP_CLI;
 use WP_UnitTestCase;
 
@@ -40,6 +44,20 @@ class CliTest extends WP_UnitTestCase {
 	 */
 	private bool $reachable = true;
 
+	/**
+	 * Google's answers to inspect calls, in order; the last repeats. Each a code and body.
+	 *
+	 * @var array<int, array{0: int, 1: string}>
+	 */
+	private array $google = array();
+
+	/**
+	 * The inspect calls made, by URL.
+	 *
+	 * @var string[]
+	 */
+	private array $inspected = array();
+
 	public function set_up(): void {
 		parent::set_up();
 		remove_filter( 'query', array( $this, '_create_temporary_tables' ) );
@@ -58,12 +76,24 @@ class CliTest extends WP_UnitTestCase {
 		LocalCheckJob::$interval = 0.0;
 		$this->answer            = 200;
 		$this->reachable         = true;
+		InspectJob::$interval    = 0.0;
+		$this->google            = array( array( 200, self::pass_body() ) );
+		$this->inspected         = array();
+		Token::forget();
 		WP_CLI::reset();
 		add_filter(
 			'pre_http_request',
 			function ( $pre, $args, $url ) {
 				if ( Sender::ENDPOINT === $url ) {
 					return $this->response( $this->answer, '' );
+				}
+				if ( 0 === strpos( $url, 'https://oauth2.googleapis.com/' ) ) {
+					return $this->response( 200, '{"access_token":"tok"}' );
+				}
+				if ( 0 === strpos( $url, 'https://searchconsole.googleapis.com/' ) ) {
+					$this->inspected[] = $url;
+					$answer            = $this->google[ min( count( $this->inspected ), count( $this->google ) ) - 1 ];
+					return $this->response( $answer[0], $answer[1] );
 				}
 				if ( ! $this->reachable ) {
 					return new \WP_Error( 'http_request_failed', 'cURL error 7' );
@@ -356,5 +386,150 @@ class CliTest extends WP_UnitTestCase {
 		$this->assertSame( 1, $this->exit_code( fn() => ( new Cli() )->ping( array( $url ) ) ) );
 		$this->assertSame( 'failed', Urls::find( $id )['indexnow_state'] );
 		$this->assertStringNotContainsString( Key::get(), implode( "\n", WP_CLI::$lines ) );
+	}
+
+	/**
+	 * Connect Google: a service account key and a property. Returns the key's columns.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function connect(): array {
+		$credentials = TokenTest::make_key()[0];
+		update_option( Credentials::OPTION, wp_json_encode( $credentials ), false );
+		update_option( Credentials::PROPERTY_OPTION, 'sc-domain:example.org', false );
+		return $credentials;
+	}
+
+	/**
+	 * An inspection answer that says the page is indexed.
+	 */
+	private static function pass_body(): string {
+		return (string) wp_json_encode(
+			array(
+				'inspectionResult' => array(
+					'inspectionResultLink' => 'https://search.google.com/x',
+					'indexStatusResult'    => array(
+						'verdict'       => 'PASS',
+						'coverageState' => 'Submitted and indexed',
+						'lastCrawlTime' => '2026-01-02T03:04:05Z',
+					),
+				),
+			)
+		);
+	}
+
+	/**
+	 * The ids of the rows Google has answered for.
+	 *
+	 * @return int[]
+	 */
+	private function checked_ids(): array {
+		global $wpdb;
+		return array_map( 'intval', (array) $wpdb->get_col( 'SELECT id FROM ' . Lifecycle::table() . ' WHERE google_checked IS NOT NULL ORDER BY id' ) );
+	}
+
+	/**
+	 * Add $posts tracked posts with distinct modified dates, after the home row.
+	 *
+	 * @param int $posts How many.
+	 */
+	private function posts( int $posts ): void {
+		for ( $i = 1; $i <= $posts; $i++ ) {
+			$this->row( array( 'modified' => gmdate( 'Y-m-d H:i:s', 1700000000 + $i ) ) );
+		}
+	}
+
+	public function test_check_google_inspects_the_first_200_rows_by_rank_and_exits_0(): void {
+		$this->connect();
+		$this->row( array( 'object_type' => 'home', 'url' => home_url( '/' ) ) );
+		$this->posts( 250 );
+		$cli = new Cli();
+		$this->assertSame( 0, $this->exit_code( fn() => $cli->check( array(), array( 'google' => true ) ) ) );
+		$expected = Urls::ranked_ids( 200 );
+		sort( $expected );
+		$this->assertSame( $expected, $this->checked_ids() );
+		$this->assertCount( 200, $this->inspected );
+		$this->assertSame( 'Success: Checked 200 pages with Google: 200 indexed, 0 not indexed, 0 not in the property', (string) end( WP_CLI::$lines ) );
+	}
+
+	public function test_check_google_limit_5_inspects_the_first_5_rows_by_rank(): void {
+		$this->connect();
+		$this->posts( 10 );
+		$this->assertSame( 0, $this->exit_code( fn() => ( new Cli() )->check( array(), array( 'google' => true, 'limit' => '5' ) ) ) );
+		$expected = Urls::ranked_ids( 5 );
+		sort( $expected );
+		$this->assertSame( $expected, $this->checked_ids() );
+	}
+
+	public function test_bad_limits_and_limit_without_google_exit_2_and_make_no_request(): void {
+		$this->connect();
+		$this->posts( 1 );
+		$cli = new Cli();
+		foreach ( array( array( 'google' => true, 'limit' => '0' ), array( 'google' => true, 'limit' => '201' ), array( 'google' => true, 'limit' => 'abc' ), array( 'google' => true, 'limit' => true ), array( 'limit' => '5' ) ) as $assoc ) {
+			$this->assertSame( 2, $this->exit_code( fn() => $cli->check( array(), $assoc ) ) );
+		}
+		$this->assertSame( array(), $this->inspected );
+	}
+
+	public function test_check_google_when_not_connected_exits_1_and_makes_no_request(): void {
+		$this->posts( 1 );
+		$this->assertSame( 1, $this->exit_code( fn() => ( new Cli() )->check( array(), array( 'google' => true ) ) ) );
+		$this->assertStringContainsString( 'Google is not connected.', implode( "\n", WP_CLI::$lines ) );
+		$this->assertSame( array(), $this->inspected );
+	}
+
+	public function test_check_google_while_a_check_runs_exits_1(): void {
+		$this->connect();
+		$this->posts( 1 );
+		Jobs::start( InspectJob::NAME );
+		$this->assertSame( 1, $this->exit_code( fn() => ( new Cli() )->check( array(), array( 'google' => true ) ) ) );
+		$this->assertStringContainsString( 'A check is already running.', implode( "\n", WP_CLI::$lines ) );
+	}
+
+	public function test_check_google_with_one_row_and_no_inventory_warns_then_runs(): void {
+		$this->connect();
+		$this->assertSame( 0, $this->exit_code( fn() => ( new Cli() )->check( array(), array( 'google' => true ) ) ) );
+		$this->assertStringContainsString( 'Press Check now first', implode( "\n", WP_CLI::$lines ) );
+		$this->assertCount( 1, $this->inspected );
+	}
+
+	public function test_429_stops_with_the_status_text_and_keeps_the_rows_done(): void {
+		$this->connect();
+		$this->posts( 3 );
+		$this->google = array( array( 200, self::pass_body() ), array( 200, self::pass_body() ), array( 429, '{}' ) );
+		$this->assertSame( 1, $this->exit_code( fn() => ( new Cli() )->check( array(), array( 'google' => true ) ) ) );
+		$this->assertStringContainsString( "Google's daily limit for this property is used up", implode( "\n", WP_CLI::$lines ) );
+		$this->assertCount( 2, $this->checked_ids() );
+	}
+
+	public function test_a_500_once_then_200_finishes_and_exits_1_naming_one_page(): void {
+		$this->connect();
+		$this->posts( 2 );
+		$this->google = array( array( 500, '{}' ), array( 200, self::pass_body() ) );
+		$this->assertSame( 1, $this->exit_code( fn() => ( new Cli() )->check( array(), array( 'google' => true ) ) ) );
+		$this->assertStringContainsString( '1 page could not be checked with Google', implode( "\n", WP_CLI::$lines ) );
+		$this->assertCount( 2, $this->checked_ids() );
+	}
+
+	public function test_a_400_is_a_result_and_exits_0(): void {
+		$this->connect();
+		$this->row( array( 'object_type' => 'home', 'url' => home_url( '/' ) ) );
+		$this->google = array( array( 400, '{}' ) );
+		$this->assertSame( 0, $this->exit_code( fn() => ( new Cli() )->check( array(), array( 'google' => true ) ) ) );
+		$this->assertSame( 'not-in-property', $this->reason_of( $this->checked_ids()[0] ) );
+	}
+
+	public function test_check_google_output_never_has_the_service_account_address(): void {
+		$credentials = $this->connect();
+		$this->posts( 1 );
+		$this->google = array( array( 403, '{}' ) );
+		$this->exit_code( fn() => ( new Cli() )->check( array(), array( 'google' => true ) ) );
+		$this->assertStringNotContainsString( (string) $credentials['client_email'], implode( "\n", WP_CLI::$lines ) );
+		$this->assertStringNotContainsString( (string) $credentials['private_key'], implode( "\n", WP_CLI::$lines ) );
+	}
+
+	private function reason_of( int $id ): string {
+		global $wpdb;
+		return (string) $wpdb->get_var( $wpdb->prepare( 'SELECT google_reason FROM ' . Lifecycle::table() . ' WHERE id = %d', $id ) );
 	}
 }
