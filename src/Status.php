@@ -18,6 +18,7 @@ use Performant\IndexingStatus\Google\Credentials;
 final class Status {
 
 	const STATE_OPTION = 'perfindex_state';
+	const KEEP_OPTION  = 'perfindex_keep_data';
 
 	/**
 	 * The header's lines in SPEC F8's order, key => method. The first whose condition holds wins;
@@ -104,6 +105,101 @@ final class Status {
 		}
 		self::$counts = $counts;
 		return $counts;
+	}
+
+	/**
+	 * The plugin's own fields for Copy diagnostics and Site Health (SPEC §9, CORE C8). Label => value, plain text.
+	 * Never the Google key, the account's address or the property (Must never 5), and no URLs.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function diagnostics(): array {
+		$state   = self::state();
+		$yes_no  = static fn( bool $on ): string => $on ? 'yes' : 'no';
+		$present = self::table_present();
+		$google  = array(
+			'connected' => 'connected',
+			'key_saved' => 'key saved',
+			'none'      => 'not connected',
+		);
+		$fields  = array(
+			'Plugin version'   => defined( 'PERFINDEX_VERSION' ) ? (string) PERFINDEX_VERSION : '',
+			'Database version' => (string) get_option( 'perfindex_db_version', '' ),
+			'Table present'    => $yes_no( $present ),
+		);
+		if ( $present ) {
+			$counts  = self::counts();
+			$fields += array(
+				'Tracked URLs'   => (string) array_sum( $counts ),
+				'Total URLs'     => (string) (int) ( $state['total_urls'] ?? 0 ),
+				'Local status'   => self::format_counts( $counts ),
+				'Google reasons' => self::format_counts( self::google_counts() ),
+			);
+		} else {
+			$fields['Table error'] = self::one_line( (string) ( $state['table_error'] ?? '' ) );
+		}
+		$header  = self::header();
+		$fields += array(
+			'IndexNow'           => IndexNow\Queue::on() ? 'on' : 'off',
+			'IndexNow last code' => isset( $state['last_ping_code'] ) ? (string) (int) $state['last_ping_code'] : '-',
+			'Google'             => $google[ Google\Property::state() ] ?? 'not connected',
+			'Keep data'          => (bool) get_option( self::KEEP_OPTION ) ? 'on' : 'off',
+			'Status header'      => $header['colour'] . ' ' . $header['key'],
+		);
+		return $fields;
+	}
+
+	/**
+	 * Whether our table exists, asked of the database (it can be dropped behind the plugin's back).
+	 */
+	private static function table_present(): bool {
+		global $wpdb;
+		$table = Lifecycle::table();
+		return $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) === $table;
+	}
+
+	/**
+	 * Tracked rows with a Google answer by reason, with the passes as "indexed". [] when none or the table is missing.
+	 *
+	 * @return array<string, int>
+	 */
+	private static function google_counts(): array {
+		global $wpdb;
+		$table      = esc_sql( Lifecycle::table() );
+		$suppressed = $wpdb->suppress_errors( true );
+		$rows       = $wpdb->get_results( "SELECT google_verdict, google_reason, COUNT(*) AS n FROM {$table} WHERE gone = 0 AND google_checked IS NOT NULL GROUP BY google_verdict, google_reason", ARRAY_A );
+		$wpdb->suppress_errors( $suppressed );
+		$counts = array();
+		foreach ( (array) $rows as $row ) {
+			$key            = 'pass' === $row['google_verdict'] ? 'indexed' : (string) $row['google_reason'];
+			$key            = '' === $key ? 'unknown' : $key;
+			$counts[ $key ] = ( $counts[ $key ] ?? 0 ) + (int) $row['n'];
+		}
+		return $counts;
+	}
+
+	/**
+	 * "name 3, other 1" for counts, or "none".
+	 *
+	 * @param array<string, int> $counts Name => count.
+	 */
+	private static function format_counts( array $counts ): string {
+		ksort( $counts );
+		$parts = array();
+		foreach ( $counts as $name => $n ) {
+			$parts[] = $name . ' ' . $n;
+		}
+		return array() === $parts ? 'none' : implode( ', ', $parts );
+	}
+
+	/**
+	 * A stored error as one short line, without addresses.
+	 *
+	 * @param string $text The text.
+	 */
+	private static function one_line( string $text ): string {
+		$text = (string) preg_replace( '#https?://\S+#i', '[address]', $text );
+		return substr( (string) preg_replace( '/\s+/', ' ', $text ), 0, 200 );
 	}
 
 	/**

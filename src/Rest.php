@@ -7,6 +7,7 @@
 
 namespace Performant\IndexingStatus;
 
+use Performant\IndexingStatus\Core\Diagnostics;
 use Performant\IndexingStatus\Core\Rest as Base;
 use Performant\IndexingStatus\Google\Credentials;
 use Performant\IndexingStatus\Google\Property;
@@ -131,6 +132,29 @@ final class Rest {
 		);
 		Base::route(
 			self::NAMESPACE,
+			'/settings',
+			array(
+				'methods'  => WP_REST_Server::CREATABLE,
+				'callback' => array( self::class, 'settings' ),
+				'args'     => array(
+					'keep_data' => array(
+						'type'              => 'boolean',
+						'required'          => true,
+						'sanitize_callback' => 'rest_sanitize_boolean',
+					),
+				),
+			)
+		);
+		Base::route(
+			self::NAMESPACE,
+			'/diagnostics',
+			array(
+				'methods'  => WP_REST_Server::READABLE,
+				'callback' => array( self::class, 'diagnostics' ),
+			)
+		);
+		Base::route(
+			self::NAMESPACE,
 			'/google/key',
 			array(
 				'methods'  => WP_REST_Server::CREATABLE,
@@ -173,6 +197,24 @@ final class Rest {
 				),
 			)
 		);
+	}
+
+	/**
+	 * GET /diagnostics: the Copy diagnostics block, built when the box is opened so the screen stays in its query budget (SPEC §10).
+	 */
+	public static function diagnostics(): WP_REST_Response {
+		return new WP_REST_Response( array( 'text' => Diagnostics::text() ), 200 );
+	}
+
+	/**
+	 * POST /settings: the Keep data box (SPEC F8). Stored off-autoload, read only at uninstall.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 */
+	public static function settings( WP_REST_Request $request ): WP_REST_Response {
+		$on = (bool) $request->get_param( 'keep_data' );
+		update_option( Status::KEEP_OPTION, $on ? '1' : '0', false );
+		return new WP_REST_Response( array( 'keep_data' => $on ), 200 );
 	}
 
 	/**

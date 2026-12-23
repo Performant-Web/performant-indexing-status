@@ -355,3 +355,60 @@
 		begin();
 	}
 } )();
+
+/* The foot of every tab: the Keep data box and Copy diagnostics (SPEC F8). */
+( () => {
+	const foot = document.querySelector( '.perfindex-foot' );
+	if ( ! foot || ! window.wp || ! window.wp.apiFetch ) {
+		return;
+	}
+	const text = window.perfindexScreen;
+	const box = foot.querySelector( '.perfindex-keep-data' );
+	const saved = foot.querySelector( '.perfindex-keep-saved' );
+	const error = foot.querySelector( '.perfindex-error' );
+	box.disabled = false;
+	box.addEventListener( 'change', () => {
+		const wanted = box.checked;
+		saved.textContent = '';
+		error.textContent = '';
+		window.wp
+			.apiFetch( {
+				path: '/performant-indexing/v1/settings',
+				method: 'POST',
+				data: { keep_data: wanted },
+			} )
+			.then( () => {
+				saved.textContent = text.saved;
+			} )
+			.catch( ( e ) => {
+				box.checked = ! wanted;
+				error.textContent = ( e && e.message ) || '';
+			} );
+	} );
+
+	const copy = foot.querySelector( '.perfindex-copy' );
+	const area = foot.querySelector( 'textarea' );
+	const copied = foot.querySelector( '.perfindex-copied' );
+	// Built on first open, so the screen itself stays within its query budget.
+	foot.querySelector( 'details' ).addEventListener( 'toggle', ( event ) => {
+		if ( ! event.target.open || area.value ) {
+			return;
+		}
+		window.wp
+			.apiFetch( { path: '/performant-indexing/v1/diagnostics' } )
+			.then( ( answer ) => {
+				area.value = answer.text;
+			} )
+			.catch( ( e ) => {
+				error.textContent = ( e && e.message ) || '';
+			} );
+	} );
+	if ( copy && area && navigator.clipboard ) {
+		copy.hidden = false;
+		copy.addEventListener( 'click', () => {
+			navigator.clipboard.writeText( area.value ).then( () => {
+				copied.textContent = text.copied;
+			} );
+		} );
+	}
+} )();

@@ -371,6 +371,7 @@ Indexes: (`local_status`), (`google_reason`), (`object_type`, `object_id`), (`ob
 | `POST /google/property` (`siteUrl`) | lists the properties again and stores the owner's choice if it is among them | 400, 409 no key |
 | `DELETE /google/key` | Disconnect | — |
 | `POST /settings` (`keep_data`) | the Keep data box | — |
+| `GET /diagnostics` | Copy diagnostics, fetched when the box is opened so the screen stays in its query budget (§10) | — |
 
 - **Hooks for developers** (public API, STANDARDS N7). Filters: `perfindex_post_types`, `perfindex_taxonomies` (what is tracked); `perfindex_skip_url` (URL → true to leave it untracked, so never checked or pinged); `perfindex_max_urls`; `perfindex_capability`. Action: `perfindex_url_checked( int $row_id, string $kind, array $row )`, fired after each local check (`$kind` `local`) and each Google inspection (`google`), with the row as stored.
 - **Admin UI.** One submenu, Tools → Indexing Status (STANDARDS N2). Empty, loading and error states are in each flow of §8. No settings page (design-guidance 13). No dashboard widget, no admin-bar item, no notice outside the screen, and no column added to the posts list in v0.1.

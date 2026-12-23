@@ -36,6 +36,7 @@ final class Plugin {
 		add_action( 'init', array( IndexNow\Key::class, 'serve' ), 0 );
 		if ( is_admin() ) {
 			Core\Screen::register();
+			Core\Diagnostics::register();
 		}
 		Core\Jobs::register(
 			'inventory',

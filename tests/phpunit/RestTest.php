@@ -490,4 +490,40 @@ class RestTest extends WP_UnitTestCase {
 		$this->assertSame( 400, $this->post_with( '/urls/inspect', array() )->get_status() );
 		$this->assertSame( 400, $this->post_with( '/urls/inspect', array( 'id' => 0 ) )->get_status() );
 	}
+
+	public function test_settings_stores_keep_data_without_autoload(): void {
+		$request = new WP_REST_Request( 'POST', '/performant-indexing/v1/settings' );
+		$request->set_body_params( array( 'keep_data' => true ) );
+		$response = rest_do_request( $request );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array( 'keep_data' => true ), $response->get_data() );
+		$this->assertSame( '1', get_option( 'perfindex_keep_data' ) );
+		global $wpdb;
+		$this->assertSame( 'off', $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", 'perfindex_keep_data' ) ) ); // phpcs:ignore WordPress.DB
+		$request = new WP_REST_Request( 'POST', '/performant-indexing/v1/settings' );
+		$request->set_body_params( array( 'keep_data' => false ) );
+		$this->assertSame( array( 'keep_data' => false ), rest_do_request( $request )->get_data() );
+		$this->assertSame( '0', get_option( 'perfindex_keep_data' ) );
+	}
+
+	public function test_diagnostics_route_returns_the_block(): void {
+		$response = $this->request( 'GET', '/diagnostics' );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertStringContainsString( '== Plugin ==', $response->get_data()['text'] );
+		wp_set_current_user( 0 );
+		$this->assertSame( 401, $this->request( 'GET', '/diagnostics' )->get_status() );
+	}
+
+	public function test_settings_needs_keep_data_and_a_capability(): void {
+		$send = static function (): int {
+			$request = new WP_REST_Request( 'POST', '/performant-indexing/v1/settings' );
+			$request->set_body_params( array( 'keep_data' => true ) );
+			return rest_do_request( $request )->get_status();
+		};
+		$this->assertSame( 400, $this->request( 'POST', '/settings' )->get_status() );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
+		$this->assertSame( 403, $send() );
+		wp_set_current_user( 0 );
+		$this->assertSame( 401, $send() );
+	}
 }

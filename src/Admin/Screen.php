@@ -42,6 +42,7 @@ final class Screen {
 				( new PagesTable( self::query() ) )->render();
 			}
 		}
+		self::render_foot();
 		echo '</div>';
 	}
 
@@ -120,6 +121,22 @@ final class Screen {
 		}
 		/* translators: %s: number of pages. */
 		return $total > 1 ? sprintf( __( 'Checked all %s pages with Google', 'performant-indexing-status' ), number_format_i18n( $total ) ) : '';
+	}
+
+	/**
+	 * The foot of every tab: the Keep data box and Copy diagnostics (SPEC F8, CORE C8).
+	 */
+	private static function render_foot(): void {
+		echo '<div class="perfindex-foot" style="margin-top:2em">';
+		echo '<p><label><input type="checkbox" class="perfindex-keep-data" disabled' . checked( '1', (string) get_option( Status::KEEP_OPTION, '0' ), false ) . '> ' . esc_html__( 'Keep data when the plugin is deleted', 'performant-indexing-status' ) . '</label> ';
+		echo '<span class="perfindex-keep-saved" aria-live="polite"></span><span class="perfindex-error" aria-live="polite"></span><br>';
+		echo '<span class="description">' . esc_html__( 'The list of pages and the log stay in the database. The Google key is always deleted.', 'performant-indexing-status' ) . '</span>';
+		echo '<noscript> ' . esc_html__( 'This box needs JavaScript.', 'performant-indexing-status' ) . '</noscript></p>';
+		echo '<details class="perfindex-diagnostics"><summary>' . esc_html__( 'Copy diagnostics', 'performant-indexing-status' ) . '</summary>';
+		echo '<p><textarea readonly rows="14" class="large-text code" aria-label="' . esc_attr__( 'Diagnostics', 'performant-indexing-status' ) . '"></textarea></p>';
+		echo '<noscript><p>' . esc_html__( 'Without JavaScript, the same details are in Tools → Site Health → Info.', 'performant-indexing-status' ) . '</p></noscript>';
+		echo '<p><button type="button" class="button perfindex-copy" hidden>' . esc_html__( 'Copy', 'performant-indexing-status' ) . '</button> <span class="perfindex-copied" aria-live="polite"></span></p>';
+		echo '</details></div>';
 	}
 
 	/**
