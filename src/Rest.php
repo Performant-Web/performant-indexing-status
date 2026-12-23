@@ -8,6 +8,8 @@
 namespace Performant\IndexingStatus;
 
 use Performant\IndexingStatus\Core\Rest as Base;
+use Performant\IndexingStatus\Google\Credentials;
+use Performant\IndexingStatus\Google\Property;
 use Performant\IndexingStatus\IndexNow\Key;
 use Performant\IndexingStatus\IndexNow\Queue;
 use Performant\IndexingStatus\Jobs\Checks;
@@ -104,6 +106,138 @@ final class Rest {
 				),
 			)
 		);
+		Base::route(
+			self::NAMESPACE,
+			'/google/key',
+			array(
+				'methods'  => WP_REST_Server::CREATABLE,
+				'callback' => array( self::class, 'google_key' ),
+				'args'     => array(
+					'key' => array(
+						'type'     => 'string',
+						'required' => true,
+					),
+				),
+			)
+		);
+		Base::route(
+			self::NAMESPACE,
+			'/google/key',
+			array(
+				'methods'  => WP_REST_Server::DELETABLE,
+				'callback' => array( self::class, 'google_disconnect' ),
+			)
+		);
+		Base::route(
+			self::NAMESPACE,
+			'/google/properties',
+			array(
+				'methods'  => WP_REST_Server::READABLE,
+				'callback' => array( self::class, 'google_properties' ),
+			)
+		);
+		Base::route(
+			self::NAMESPACE,
+			'/google/property',
+			array(
+				'methods'  => WP_REST_Server::CREATABLE,
+				'callback' => array( self::class, 'google_property' ),
+				'args'     => array(
+					'siteUrl' => array(
+						'type'     => 'string',
+						'required' => true,
+					),
+				),
+			)
+		);
+	}
+
+	/**
+	 * POST /google/key: F7 steps 1 to 4. 400 with the reason for steps 1 to 3; a step 4 failure is a 200 with `message`, the key is kept.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function google_key( WP_REST_Request $request ) {
+		$connected = Credentials::connect( (string) $request->get_param( 'key' ) );
+		if ( is_wp_error( $connected ) ) {
+			return Base::error( (string) $connected->get_error_code(), $connected->get_error_message(), 400 );
+		}
+		$result = Property::refresh();
+		if ( is_wp_error( $result ) ) {
+			$result = array(
+				'state'   => 'key_saved',
+				'message' => $result->get_error_message(),
+			);
+		}
+		return self::google_answer( $result );
+	}
+
+	/**
+	 * GET /google/properties: F7 step 4 again (Retry). 409 without a key, 502 when Google fails.
+	 *
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function google_properties() {
+		if ( ! Credentials::has_key() ) {
+			return self::no_key();
+		}
+		$result = Property::refresh();
+		return is_wp_error( $result ) ? self::bad_gateway( $result ) : self::google_answer( $result );
+	}
+
+	/**
+	 * POST /google/property: store the owner's pick if it is among the matching properties.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public static function google_property( WP_REST_Request $request ) {
+		if ( ! Credentials::has_key() ) {
+			return self::no_key();
+		}
+		$chosen = Property::choose( (string) $request->get_param( 'siteUrl' ) );
+		if ( is_wp_error( $chosen ) ) {
+			return 'perfindex_not_a_choice' === (string) $chosen->get_error_code()
+				? Base::error( (string) $chosen->get_error_code(), $chosen->get_error_message(), 400 )
+				: self::bad_gateway( $chosen );
+		}
+		return self::google_answer( array( 'state' => 'connected' ) );
+	}
+
+	/**
+	 * DELETE /google/key: Disconnect. Results on the rows stay.
+	 */
+	public static function google_disconnect(): WP_REST_Response {
+		Credentials::disconnect();
+		return new WP_REST_Response( array( 'state' => 'none' ), 200 );
+	}
+
+	/**
+	 * A 200 body: the state, the account's address and what Property reported. Never the key.
+	 *
+	 * @param array<string,mixed> $result State, and property, choices or message.
+	 */
+	private static function google_answer( array $result ): WP_REST_Response {
+		$result['client_email'] = Credentials::email();
+		$result['property']     = $result['property'] ?? Property::get();
+		return new WP_REST_Response( array_filter( $result, static fn( $v ) => null !== $v ), 200 );
+	}
+
+	/**
+	 * The 409 for a route that needs a key.
+	 */
+	private static function no_key(): WP_Error {
+		return Base::error( 'perfindex_no_key', __( 'No Google key is connected.', 'performant-indexing-status' ), 409 );
+	}
+
+	/**
+	 * Google's failure as a 502 with its own code and message.
+	 *
+	 * @param WP_Error $error What Google\Property returned.
+	 */
+	private static function bad_gateway( WP_Error $error ): WP_Error {
+		return Base::error( (string) $error->get_error_code(), $error->get_error_message(), 502 );
 	}
 
 	/**
