@@ -149,6 +149,137 @@
 		} );
 	}
 
+	// The Google tab: save the key, Retry, pick a property, Disconnect. The key is only ever sent, never shown.
+	const googleTab = () => {
+		const root = document.querySelector( '.perfindex-google' );
+		if ( ! root ) {
+			return;
+		}
+		const fail = ( e ) => {
+			const out = root.querySelector( '.perfindex-google-error' );
+			out.textContent = ( e && e.message ) || '';
+			out.hidden = ! out.textContent;
+		};
+		const call = async ( path, method, data ) => {
+			root.querySelector( '.perfindex-google-error' ).hidden = true;
+			try {
+				return await apiFetch( { path: base + path, method, data } );
+			} catch ( e ) {
+				fail( e );
+				return null;
+			}
+		};
+		root.querySelectorAll( 'button, textarea, input' ).forEach( ( el ) => {
+			el.disabled = false;
+		} );
+		const showChoices = ( out ) => {
+			const pick = root.querySelector( '.perfindex-google-pick' );
+			const form = document.createElement( 'div' );
+			const legend = document.createElement( 'p' );
+			legend.textContent = text.pick;
+			form.appendChild( legend );
+			out.choices.forEach( ( site, i ) => {
+				const row = document.createElement( 'label' );
+				const radio = document.createElement( 'input' );
+				radio.type = 'radio';
+				radio.name = 'perfindex-property';
+				radio.value = site;
+				radio.checked = 0 === i;
+				row.append( radio, ' ' + site );
+				form.append( row, document.createElement( 'br' ) );
+			} );
+			const use = document.createElement( 'button' );
+			use.type = 'button';
+			use.className = 'button button-primary';
+			use.textContent = text.usePick;
+			use.addEventListener( 'click', async () => {
+				const chosen = form.querySelector( 'input:checked' );
+				if (
+					chosen &&
+					( await call( '/google/property', 'POST', {
+						siteUrl: chosen.value,
+					} ) )
+				) {
+					window.location.reload();
+				}
+			} );
+			form.appendChild( use );
+			pick.prepend( form );
+		};
+		const afterKey = ( out ) => {
+			if ( ! out ) {
+				return;
+			}
+			if ( out.choices && out.choices.length ) {
+				if (
+					! root.querySelector( 'input[name="perfindex-property"]' )
+				) {
+					showChoices( out );
+				}
+				return;
+			}
+			if ( 'connected' !== out.state && out.message ) {
+				window.sessionStorage.setItem(
+					'perfindexGoogleMessage',
+					out.message
+				);
+			}
+			window.location.reload();
+		};
+		const saved = window.sessionStorage.getItem( 'perfindexGoogleMessage' );
+		const messageBox = root.querySelector( '.perfindex-google-message' );
+		if ( saved && messageBox ) {
+			messageBox.textContent = saved;
+		}
+		window.sessionStorage.removeItem( 'perfindexGoogleMessage' );
+
+		const keyBox = root.querySelector( '.perfindex-google-text' );
+		const file = root.querySelector( '.perfindex-google-file' );
+		const save = root.querySelector( '.perfindex-google-save' );
+		if ( file ) {
+			file.addEventListener( 'change', () => {
+				if ( file.files[ 0 ] ) {
+					const reader = new window.FileReader();
+					reader.onload = () => {
+						keyBox.value = String( reader.result );
+					};
+					reader.readAsText( file.files[ 0 ] );
+				}
+			} );
+		}
+		if ( save ) {
+			save.addEventListener( 'click', async () => {
+				if ( keyBox.value.length > parseInt( save.dataset.max, 10 ) ) {
+					fail( { message: text.tooBig } );
+					return;
+				}
+				save.disabled = true;
+				afterKey(
+					await call( '/google/key', 'POST', { key: keyBox.value } )
+				);
+				save.disabled = false;
+			} );
+		}
+		const retry = root.querySelector( '.perfindex-google-retry' );
+		if ( retry ) {
+			retry.addEventListener( 'click', async () =>
+				afterKey( await call( '/google/properties', 'GET' ) )
+			);
+		}
+		const disconnect = root.querySelector( '.perfindex-google-disconnect' );
+		if ( disconnect ) {
+			disconnect.addEventListener( 'click', async () => {
+				// WordPress's own pattern for a destructive admin action.
+				// eslint-disable-next-line no-alert
+				if ( window.confirm( disconnect.dataset.confirm ) ) {
+					if ( await call( '/google/key', 'DELETE' ) ) {
+						window.location.reload();
+					}
+				}
+			} );
+		}
+	};
+
 	// The IndexNow tab: the switch, New key and Retry all failed.
 	const post = async ( path, data ) => {
 		error.textContent = '';
@@ -184,6 +315,8 @@
 			send( [], { failed: true } )
 		);
 	}
+
+	googleTab();
 
 	start.hidden = false;
 	if ( '1' === box.dataset.running ) {

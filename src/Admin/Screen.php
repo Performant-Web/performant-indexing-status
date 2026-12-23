@@ -33,6 +33,8 @@ final class Screen {
 			self::render_tabs();
 			if ( 'indexnow' === self::tab() ) {
 				( new IndexNowTab( self::log_page() ) )->render();
+			} elseif ( 'google' === self::tab() ) {
+				( new GoogleTab() )->render();
 			} else {
 				( new PagesTable( self::query() ) )->render();
 			}
@@ -56,11 +58,12 @@ final class Screen {
 	}
 
 	/**
-	 * The tab asked for: pages or indexnow.
+	 * The tab asked for: pages, indexnow or google.
 	 */
 	public static function tab(): string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- reading the tab from the address of a read-only view.
-		return isset( $_GET['tab'] ) && 'indexnow' === $_GET['tab'] ? 'indexnow' : 'pages';
+		$tab = isset( $_GET['tab'] ) && is_string( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : '';
+		return in_array( $tab, array( 'indexnow', 'google' ), true ) ? $tab : 'pages';
 	}
 
 	/**
@@ -88,7 +91,7 @@ final class Screen {
 	}
 
 	/**
-	 * The tabs that exist: Pages and IndexNow.
+	 * The tabs that exist: Pages, IndexNow and Google.
 	 */
 	private static function render_tabs(): void {
 		$current = self::tab();
@@ -96,6 +99,7 @@ final class Screen {
 		foreach ( array(
 			'pages'    => __( 'Pages', 'performant-indexing-status' ),
 			'indexnow' => __( 'IndexNow', 'performant-indexing-status' ),
+			'google'   => __( 'Google', 'performant-indexing-status' ),
 		) as $slug => $label ) {
 			printf(
 				'<a class="nav-tab%1$s" href="%2$s">%3$s</a>',
