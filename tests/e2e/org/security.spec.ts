@@ -12,16 +12,27 @@ import { submitLoginForm } from '../utils/login';
 // an action (`nonce_for`).
 //
 // The namespace index (`/performant-indexing/v1`) is core's own listing of the routes, public by design;
-// the routes below it are ours, and each takes POST except /status.
+// the routes below it are ours; CALLS lists the method each takes.
 const INDEX = '/performant-indexing/v1';
-const ROUTES: Record< string, 'GET' | 'POST' > = {
-	'/performant-indexing/v1/check': 'POST',
-	'/performant-indexing/v1/check/cancel': 'POST',
-	'/performant-indexing/v1/status': 'GET',
-	'/performant-indexing/v1/indexnow': 'POST',
-	'/performant-indexing/v1/urls/ping': 'POST',
-};
-const REST: string[] = [ INDEX, ...Object.keys( ROUTES ) ].sort();
+type Method = 'GET' | 'POST' | 'DELETE';
+// The route and the method each one answers; /google/key has two. The Google routes arrived with #82,
+// /check/google and /urls/inspect with #86, /settings and /diagnostics with #94.
+const CALLS: Array< [ string, Method ] > = [
+	[ '/performant-indexing/v1/check', 'POST' ],
+	[ '/performant-indexing/v1/check/cancel', 'POST' ],
+	[ '/performant-indexing/v1/check/google', 'POST' ],
+	[ '/performant-indexing/v1/status', 'GET' ],
+	[ '/performant-indexing/v1/indexnow', 'POST' ],
+	[ '/performant-indexing/v1/urls/ping', 'POST' ],
+	[ '/performant-indexing/v1/urls/inspect', 'POST' ],
+	[ '/performant-indexing/v1/settings', 'POST' ],
+	[ '/performant-indexing/v1/diagnostics', 'GET' ],
+	[ '/performant-indexing/v1/google/key', 'POST' ],
+	[ '/performant-indexing/v1/google/key', 'DELETE' ],
+	[ '/performant-indexing/v1/google/properties', 'GET' ],
+	[ '/performant-indexing/v1/google/property', 'POST' ],
+];
+const REST: string[] = [ INDEX, ...new Set( CALLS.map( ( [ route ] ) => route ) ) ].sort();
 const AJAX: string[] = [];
 const ADMIN_POST: string[] = [];
 
@@ -30,22 +41,29 @@ const SUBSCRIBER_PASSWORD = 'perfindex-e2e-password';
 
 type Probe = { ajax: string[]; admin_post: string[]; rest: string[]; nonce: string };
 
-// A body that would change something if the request got through: the switch on, a ping of row 1.
-const BODY = { on: true, new_key: true, ids: [ 1 ], failed: true };
+// A body that would change something if the request got through: the switch on, a ping of row 1, the
+// arguments each route requires (core checks them before the permission, so they must be valid).
+const BODY = { on: true, new_key: true, ids: [ 1 ], failed: true, keep_data: true, id: 1, key: 'x', siteUrl: 'sc-domain:example.org' };
 
 /** What a refused request must leave unchanged: the switch, the key and whether a check is running. */
 function snapshot(): string {
 	return [
 		wpCli( 'option get perfindex_indexnow_on' ),
 		wpCli( 'option get perfindex_indexnow_key' ),
+		wpCli( 'option get perfindex_keep_data' ),
+		wpCli( 'option get perfindex_google_key' ),
+		wpCli( 'option get perfindex_google_property' ),
 		wpCli( "option list --search='perfindex_job_*' --field=option_name" ),
 	].join( '|' );
 }
 
-async function send( context: APIRequestContext, route: string, method: 'GET' | 'POST', nonce?: string ) {
+async function send( context: APIRequestContext, route: string, method: Method, nonce?: string ) {
 	const url = `/?rest_route=${ route }`;
 	const headers = nonce === undefined ? {} : { 'X-WP-Nonce': nonce };
-	return method === 'GET' ? context.get( url, { headers } ) : context.post( url, { headers, data: BODY } );
+	if ( method === 'GET' ) {
+		return context.get( url, { headers } );
+	}
+	return method === 'DELETE' ? context.delete( url, { headers } ) : context.post( url, { headers, data: BODY } );
 }
 
 test.describe( 'Org pain suite: our entry points', () => {
@@ -74,7 +92,7 @@ test.describe( 'Org pain suite: our entry points', () => {
 
 		// Anonymous: no cookies, so no nonce to send either.
 		const anonymous = await playwright.request.newContext( { baseURL, storageState: { cookies: [], origins: [] } } );
-		for ( const [ route, method ] of Object.entries( ROUTES ) ) {
+		for ( const [ route, method ] of CALLS ) {
 			expect( ( await send( anonymous, route, method ) ).status(), `anonymous ${ method } ${ route }` ).toBe( 401 );
 		}
 		await anonymous.dispose();
@@ -85,13 +103,13 @@ test.describe( 'Org pain suite: our entry points', () => {
 		const own = await subscriberContext.request.get( '/wp-admin/admin-ajax.php?action=e2e_security_probe&nonce_for=wp_rest' );
 		const nonce = ( ( await own.json() ) as Probe ).nonce;
 		expect( nonce, "the subscriber's own wp_rest nonce" ).not.toBe( '' );
-		for ( const [ route, method ] of Object.entries( ROUTES ) ) {
+		for ( const [ route, method ] of CALLS ) {
 			expect( ( await send( subscriberContext.request, route, method, nonce ) ).status(), `subscriber ${ method } ${ route }` ).toBe( 403 );
 		}
 		await subscriberContext.close();
 
 		// The administrator's cookie with no nonce, and with a wrong one: core drops the user, then refuses.
-		for ( const [ route, method ] of Object.entries( ROUTES ) ) {
+		for ( const [ route, method ] of CALLS ) {
 			for ( const wrong of [ undefined, 'wrong-nonce' ] ) {
 				const status = ( await send( page.request, route, method, wrong ) ).status();
 				expect( [ 401, 403 ], `administrator without a valid nonce, ${ method } ${ route }` ).toContain( status );

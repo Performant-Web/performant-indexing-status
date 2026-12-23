@@ -129,7 +129,15 @@ class StatusTest extends WP_UnitTestCase {
 		$this->assertSame( $fix, $header['fix'] );
 	}
 
+	/**
+	 * The red line after `cleanup --network`, which only runs on a network.
+	 *
+	 * @group multisite
+	 */
 	public function test_the_cleaned_line_is_first_and_red() {
+		if ( ! is_multisite() ) {
+			$this->markTestSkipped( 'cleanup --network only runs on a network; a single site never reads the option.' );
+		}
 		update_site_option( 'perfindex_cleaned', time() );
 		Status::update_state( array( 'table_error' => 'x' ) );
 		$header = Status::header();

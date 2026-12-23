@@ -39,7 +39,7 @@ final class Lifecycle {
 		),
 		'network_options' => array( 'perfindex_cleaned' ),
 		'option_prefix'   => 'perfindex_job_',
-		'transients'      => array( 'perfindex_google_token', 'perfindex_robots' ),
+		'transients'      => array( 'perfindex_google_token', 'perfindex_google_done', 'perfindex_robots' ),
 		'hook_prefix'     => 'perfindex_',
 		'as_group'        => 'perfindex',
 	);
@@ -129,9 +129,11 @@ final class Lifecycle {
 
 	/**
 	 * Whether `cleanup --network` has already removed the network's data (SPEC §14).
+	 * That command only runs on a network, so a single site never reads the option: it is not stored, and
+	 * reading it would cost a query on every admin load (SPEC §10).
 	 */
 	public static function cleaned(): bool {
-		return false !== get_site_option( self::CLEANED_OPTION, false );
+		return is_multisite() && false !== get_site_option( self::CLEANED_OPTION, false );
 	}
 
 	/**

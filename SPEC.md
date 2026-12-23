@@ -347,6 +347,7 @@ Indexes: (`local_status`), (`google_reason`), (`object_type`, `object_id`), (`ob
 | Google key (secret) | option `perfindex_google_key` (autoload off) | none | yes, always, even with "Keep data" |
 | Google property | option `perfindex_google_property` (autoload off) | none | yes |
 | Google access token | transient `perfindex_google_token`, 55 minutes | none | yes |
+| Google run notice shown once | transient `perfindex_google_done`, 5 minutes | none | yes |
 | robots.txt copy | transient `perfindex_robots`, 10 minutes | none | yes |
 | Run state: whether a Check now has run, the total of public URLs, the last ping's code, the conditions behind the status header with their times | option `perfindex_state` (autoload off, one JSON object) | empty | yes |
 | Job progress and the drain's schedule | CORE C5 | none | yes |
