@@ -9,6 +9,7 @@
 	const base = '/performant-indexing/v1';
 	const start = box.querySelector( '.perfindex-check-now' );
 	const cancel = box.querySelector( '.perfindex-cancel' );
+	const googleStart = box.querySelector( '.perfindex-check-google' );
 	const bar = box.querySelector( '.perfindex-progress' );
 	const label = box.querySelector( '.perfindex-progress-text' );
 	const error = box.querySelector( '.perfindex-error' );
@@ -18,13 +19,16 @@
 	const show = ( status ) => {
 		const running = !! status.running;
 		start.hidden = running;
+		if ( googleStart ) {
+			googleStart.hidden = running;
+		}
 		cancel.hidden = ! running;
 		bar.hidden = ! running;
 		if ( ! running ) {
 			label.textContent = '';
 			return;
 		}
-		if ( 'local' !== status.phase ) {
+		if ( 'local' !== status.phase && 'google' !== status.phase ) {
 			bar.removeAttribute( 'value' );
 			label.textContent = text.listing;
 			return;
@@ -32,7 +36,9 @@
 		const { done, total } = status.progress;
 		bar.max = total || 1;
 		bar.value = done;
-		label.textContent = text.checked
+		const template =
+			'google' === status.phase ? text.googleChecked : text.checked;
+		label.textContent = template
 			.replace( '%1$s', done )
 			.replace( '%2$s', total );
 	};
@@ -72,6 +78,29 @@
 			}
 		}
 		start.disabled = false;
+	} );
+
+	// Start a Google run (all ranked rows, or one row) and follow it like Check now.
+	const startGoogle = async ( path, data ) => {
+		error.textContent = '';
+		try {
+			await apiFetch( { path: base + path, method: 'POST', data } );
+			begin();
+		} catch ( e ) {
+			error.textContent = ( e && e.message ) || '';
+		}
+	};
+	if ( googleStart ) {
+		googleStart.addEventListener( 'click', () =>
+			startGoogle( '/check/google' )
+		);
+	}
+	document.querySelectorAll( '.perfindex-inspect' ).forEach( ( button ) => {
+		button.addEventListener( 'click', () =>
+			startGoogle( '/urls/inspect', {
+				id: parseInt( button.dataset.id, 10 ),
+			} )
+		);
 	} );
 
 	cancel.addEventListener( 'click', async () => {
@@ -319,6 +348,9 @@
 	googleTab();
 
 	start.hidden = false;
+	if ( googleStart ) {
+		googleStart.hidden = false;
+	}
 	if ( '1' === box.dataset.running ) {
 		begin();
 	}
