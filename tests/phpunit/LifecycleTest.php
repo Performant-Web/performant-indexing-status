@@ -190,6 +190,22 @@ class LifecycleTest extends WP_UnitTestCase {
 		delete_option( 'perfindex_indexnow_on' );
 	}
 
+	/**
+	 * `cleanup --network` only runs on a network, so a single site never reads the option: no query on admin loads (SPEC §10).
+	 */
+	public function test_a_single_site_is_never_cleaned_and_never_asks() {
+		if ( is_multisite() ) {
+			$this->markTestSkipped( 'Single site only.' );
+		}
+		global $wpdb;
+		update_site_option( 'perfindex_cleaned', time() );
+		wp_cache_flush();
+		$before = $wpdb->num_queries;
+		$this->assertFalse( Lifecycle::cleaned() );
+		$this->assertSame( $before, $wpdb->num_queries );
+		delete_site_option( 'perfindex_cleaned' );
+	}
+
 	public function test_uninstall_leaves_nothing_behind() {
 		Lifecycle::activate();
 		$this->store_everything();
@@ -378,6 +394,7 @@ class LifecycleTest extends WP_UnitTestCase {
 		}
 		Status::update_state( array( 'checked' => true ) );
 		set_transient( 'perfindex_google_token', 'x', 60 );
+		set_transient( 'perfindex_google_done', 'x', 60 );
 		set_transient( 'perfindex_robots', 'x', 60 );
 		wp_schedule_single_event( time() + 60, 'perfindex_drain' );
 	}
