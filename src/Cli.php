@@ -1,0 +1,241 @@
+<?php
+/**
+ * WP-CLI: check, list and ping (SPEC F8).
+ *
+ * @package Performant\IndexingStatus
+ */
+
+namespace Performant\IndexingStatus;
+
+use Performant\IndexingStatus\Core\Jobs;
+use Performant\IndexingStatus\IndexNow\Log;
+use Performant\IndexingStatus\IndexNow\Queue;
+use Performant\IndexingStatus\Jobs\Checks;
+use Performant\IndexingStatus\Jobs\Drain;
+use Performant\IndexingStatus\LocalCheck\Analyzer;
+use WP_CLI;
+
+// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- our own table; nothing to cache.
+
+/**
+ * Inspect and run the plugin from the shell. A person at the shell counts as the owner (Must never 4).
+ * Exit codes: 0 finished, 1 an error or a failed row, 2 a wrong argument (WP_CLI::error() alone exits 1).
+ */
+final class Cli {
+
+	/**
+	 * The values `list --google` accepts: three of ours, then the F6 reason keys.
+	 */
+	const GOOGLE_FILTERS = array( 'indexed', 'not-checked', 'not-in-property', 'crawled', 'discovered', 'noindex', 'robots', 'redirect', 'not-found', 'alternate', 'duplicate', 'refused', 'unknown-url', 'other' );
+
+	/**
+	 * The columns of `list`, in order.
+	 */
+	const COLUMNS = array( 'url', 'type', 'local_status', 'local_detail', 'google_reason', 'google_last_crawl', 'indexnow_state', 'indexnow_sent' );
+
+	/**
+	 * Rows read from the table at a time.
+	 */
+	const CHUNK = 1000;
+
+	/**
+	 * Run the inventory and the local check to the end in this process.
+	 *
+	 * @param string[]             $args  Positional arguments (none).
+	 * @param array<string, mixed> $assoc Flags (none yet).
+	 */
+	public function check( $args = array(), $assoc = array() ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		$this->require_table();
+		if ( ! Checks::start_local() ) {
+			WP_CLI::error( 'A check is already running.' );
+		}
+		$started = gmdate( 'Y-m-d H:i:s' );
+		WP_CLI::log( 'Listing pages…' );
+		while ( Jobs::run_batch( 'inventory' ) ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement
+			continue;
+		}
+		$bar  = null;
+		$done = 0;
+		do {
+			$more     = Jobs::run_batch( 'local_check' );
+			$progress = Jobs::status( 'local_check' )['progress'];
+			if ( null === $bar && (int) $progress['total'] > 0 ) {
+				$bar = \WP_CLI\Utils\make_progress_bar( 'Checking', (int) $progress['total'] );
+			}
+			if ( null !== $bar && (int) $progress['done'] > $done ) {
+				$bar->tick( (int) $progress['done'] - $done );
+				$done = (int) $progress['done'];
+			}
+		} while ( $more );
+		if ( null !== $bar ) {
+			$bar->finish();
+		}
+		$this->report_check( $started );
+	}
+
+	/**
+	 * List the tracked URLs with their local, Google and IndexNow state.
+	 *
+	 * @subcommand list
+	 *
+	 * @param string[]             $args  Positional arguments (none).
+	 * @param array<string, mixed> $assoc local, google and format.
+	 */
+	public function list_( $args = array(), $assoc = array() ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		$local  = isset( $assoc['local'] ) ? (string) $assoc['local'] : null;
+		$google = isset( $assoc['google'] ) ? (string) $assoc['google'] : null;
+		$format = (string) ( $assoc['format'] ?? 'table' );
+		if ( null !== $local && ! in_array( $local, Analyzer::statuses(), true ) ) {
+			$this->wrong( "Unknown --local value '{$local}'. Use one of: " . implode( ', ', Analyzer::statuses() ) . '.' );
+		}
+		if ( null !== $google && ! in_array( $google, self::GOOGLE_FILTERS, true ) ) {
+			$this->wrong( "Unknown --google value '{$google}'. Use one of: " . implode( ', ', self::GOOGLE_FILTERS ) . '.' );
+		}
+		if ( ! in_array( $format, array( 'table', 'json', 'csv' ), true ) ) {
+			$this->wrong( "Unknown --format value '{$format}'. Use table, json or csv." );
+		}
+		$this->require_table();
+		\WP_CLI\Utils\format_items( $format, $this->rows( $local, $google ), self::COLUMNS );
+	}
+
+	/**
+	 * Send URLs to IndexNow now.
+	 *
+	 * @param string[]             $args  The URLs.
+	 * @param array<string, mixed> $assoc Flags (none).
+	 */
+	public function ping( $args = array(), $assoc = array() ): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
+		$this->require_table();
+		if ( ! Queue::on() ) {
+			WP_CLI::error( 'IndexNow is off. Switch it on on the IndexNow tab.' );
+		}
+		$ids = array();
+		foreach ( (array) $args as $url ) {
+			$row = Urls::find_by_hash( Urls::hash( (string) $url ) );
+			if ( null === $row || ! empty( $row['gone'] ) ) {
+				$this->wrong( "Not a tracked URL: {$url}" );
+			}
+			$ids[] = (int) $row['id'];
+		}
+		Queue::rows( $ids );
+		Drain::run();
+		$this->report_ping( $ids );
+	}
+
+	/**
+	 * Say how a check went and exit 1 when it stopped on an error or a row failed.
+	 *
+	 * @param string $started When the run began (UTC).
+	 */
+	private function report_check( string $started ): void {
+		global $wpdb;
+		Status::forget_counts();
+		$counts = Status::counts();
+		$total  = array_sum( $counts );
+		$ok     = (int) ( $counts['indexable'] ?? 0 );
+		$failed = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . esc_sql( Lifecycle::table() ) . " WHERE gone = 0 AND local_status = 'failed' AND local_checked >= %s", $started ) );
+		$error  = Jobs::status( 'inventory' )['last_error'] ?? Jobs::status( 'local_check' )['last_error'];
+		if ( null !== $error || $failed > 0 ) {
+			$what = null !== $error ? (string) $error : "{$failed} pages could not be reached.";
+			WP_CLI::error( "The check stopped: {$what}" );
+		}
+		WP_CLI::success( sprintf( 'Checked %d pages: %d can be indexed, %d can\'t.', $total, $ok, $total - $ok ) );
+	}
+
+	/**
+	 * Name the rows still waiting or failed after the drain; otherwise say how many were sent.
+	 *
+	 * @param int[] $ids The rows given.
+	 */
+	private function report_ping( array $ids ): void {
+		$waiting = array();
+		$failed  = array();
+		$sent    = array();
+		foreach ( array_unique( $ids ) as $id ) {
+			$row   = (array) Urls::find( $id );
+			$state = (string) ( $row['indexnow_state'] ?? '' );
+			if ( in_array( $state, array( 'queued', 'waiting' ), true ) ) {
+				$waiting[] = (string) $row['url'];
+			} elseif ( 'failed' === $state ) {
+				$failed[] = $row['url'] . ': ' . Log::cell( $row )['text'];
+			} elseif ( 'sent' === $state ) {
+				$sent[] = Log::cell( $row )['text'];
+			}
+		}
+		if ( array() !== $waiting ) {
+			WP_CLI::warning( 'Still waiting (held 10 minutes after the last ping, or not checked yet): ' . implode( ', ', $waiting ) );
+		}
+		if ( array() !== $failed ) {
+			WP_CLI::error( implode( "\n", $failed ) );
+		}
+		if ( array() !== $sent ) {
+			WP_CLI::success( sprintf( 'Sent %d URLs to IndexNow. %s', count( $sent ), $sent[0] ) );
+		}
+	}
+
+	/**
+	 * The tracked rows in the F1 rank as `list` prints them, filtered.
+	 *
+	 * @param ?string $local  A local status, or null.
+	 * @param ?string $google A GOOGLE_FILTERS value, or null.
+	 * @return array<int, array<string, string>>
+	 */
+	private function rows( ?string $local, ?string $google ): array {
+		global $wpdb;
+		$where = array( 'gone = 0' );
+		if ( null !== $local ) {
+			$where[] = $wpdb->prepare( 'local_status = %s', $local );
+		}
+		if ( 'indexed' === $google ) {
+			$where[] = "google_verdict = 'pass'";
+		} elseif ( 'not-checked' === $google ) {
+			$where[] = 'google_checked IS NULL';
+		} elseif ( null !== $google ) {
+			$where[] = $wpdb->prepare( 'google_reason = %s', $google );
+		}
+		$columns = 'url, object_type, object_subtype, local_status, local_detail, google_reason, google_last_crawl, indexnow_state, indexnow_sent';
+		$sql     = 'SELECT ' . $columns . ' FROM ' . esc_sql( Lifecycle::table() ) . ' WHERE ' . implode( ' AND ', $where ) . ' ' . Urls::RANK;
+		$items   = array();
+		for ( $offset = 0;; $offset += self::CHUNK ) {
+			$chunk = (array) $wpdb->get_results( $sql . $wpdb->prepare( ' LIMIT %d OFFSET %d', self::CHUNK, $offset ), ARRAY_A );
+			foreach ( $chunk as $row ) {
+				$items[] = array(
+					'url'               => (string) $row['url'],
+					'type'              => 'home' === $row['object_type'] ? 'home' : (string) $row['object_subtype'],
+					'local_status'      => (string) $row['local_status'],
+					'local_detail'      => (string) $row['local_detail'],
+					'google_reason'     => (string) $row['google_reason'],
+					'google_last_crawl' => (string) $row['google_last_crawl'],
+					'indexnow_state'    => (string) $row['indexnow_state'],
+					'indexnow_sent'     => (string) $row['indexnow_sent'],
+				);
+			}
+			if ( count( $chunk ) < self::CHUNK ) {
+				return $items;
+			}
+		}
+	}
+
+	/**
+	 * Create the table on first use (SPEC §11); exit 1 with the database error when it still isn't there.
+	 */
+	private function require_table(): void {
+		if ( ! Lifecycle::ensure_table() ) {
+			global $wpdb;
+			WP_CLI::error( 'The table could not be created: ' . $wpdb->last_error );
+		}
+	}
+
+	/**
+	 * A wrong argument: say so and exit 2.
+	 *
+	 * @param string $message What is wrong.
+	 * @return never
+	 * @throws \LogicException Only if WP_CLI::halt() returns, which it doesn't.
+	 */
+	private function wrong( string $message ): void {
+		WP_CLI::error( $message, false );
+		WP_CLI::halt( 2 );
+		throw new \LogicException( 'WP_CLI::halt() returned.' ); // Never reached; tells static analysis this method doesn't return.
+	}
+}

@@ -6,3 +6,5 @@
  */
 
 define( 'WP_UNINSTALL_PLUGIN', 'performant-indexing-status/performant-indexing-status.php' );
+
+require __DIR__ . '/stubs/wp-cli.php';

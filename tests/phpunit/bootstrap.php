@@ -45,6 +45,7 @@ tests_add_filter(
 	}
 );
 
+require __DIR__ . '/../stubs/wp-cli.php';
 require $perfindex_tests_dir . '/includes/bootstrap.php';
 
 // get_plugin_data() for the header tests.
