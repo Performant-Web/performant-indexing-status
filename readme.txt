@@ -39,10 +39,17 @@ What is sent: to oauth2.googleapis.com, a signed request (made on your server wi
 Google APIs terms of service: https://developers.google.com/terms
 Google privacy policy: https://policies.google.com/privacy
 
+== Frequently Asked Questions ==
+
+= Can I use it from WP-CLI? =
+
+Yes. `wp performant-indexing check` lists the pages and checks each one on your own site, with a progress bar. `wp performant-indexing list [--local=<status>] [--google=<reason>] [--format=table|json|csv]` prints the tracked pages with their local, Google and IndexNow state. `wp performant-indexing ping <url>...` sends the given tracked URLs to IndexNow now. It exits 0 when it finished, 1 on an error or a failed page, and 2 for a wrong argument or a URL that isn't tracked.
+
 == Changelog ==
 
 = 0.1.0 =
 * In development.
+* WP-CLI: `check`, `list` and `ping`, with exit codes.
 * Google tab: steps to create a service account, paste or upload its key, pick the Search Console property, and Disconnect.
 * Google: the code that checks an uploaded service-account key, signs the token request and caches the token (no screen yet).
 * Tools → Indexing Status: the status header, Check now with progress and Cancel, and the Pages tab (filters, search, sort by check time).

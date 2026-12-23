@@ -61,6 +61,10 @@ final class Plugin {
 			)
 		);
 
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			\WP_CLI::add_command( 'performant-indexing', Cli::class );
+		}
+
 		add_action( Jobs\Drain::HOOK, array( Jobs\Drain::class, 'run' ) );
 		add_action(
 			'perfindex_drain_ping',
