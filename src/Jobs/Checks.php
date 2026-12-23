@@ -8,6 +8,8 @@
 namespace Performant\IndexingStatus\Jobs;
 
 use Performant\IndexingStatus\Core\Jobs;
+use Performant\IndexingStatus\Google\Property;
+use Performant\IndexingStatus\Urls;
 use Performant\IndexingStatus\Status;
 
 /**
@@ -21,10 +23,40 @@ final class Checks {
 	);
 
 	/**
-	 * `check` while the inventory or the local check runs, otherwise null.
+	 * `check` while the inventory or the local check runs, `google` while the Google check runs, otherwise null.
 	 */
 	public static function running(): ?string {
+		if ( Jobs::status( InspectJob::NAME )['running'] ) {
+			return 'google';
+		}
 		return null === self::phase() ? null : 'check';
+	}
+
+	/**
+	 * Start the Google check: the first rows by rank, or one row.
+	 *
+	 * @param int|null $row_id One row to inspect, or null for the first $limit by rank.
+	 * @param int      $limit  How many rows, 1 to 200.
+	 * @return string started, busy, not_connected or not_found.
+	 */
+	public static function start_google( ?int $row_id = null, int $limit = 200 ): string {
+		if ( null !== self::running() ) {
+			return 'busy';
+		}
+		if ( 'connected' !== Property::state() ) {
+			return 'not_connected';
+		}
+		if ( null === $row_id ) {
+			$ids = Urls::ranked_ids( max( 1, min( 200, $limit ) ) );
+		} else {
+			global $wpdb;
+			$found = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . esc_sql( \Performant\IndexingStatus\Lifecycle::table() ) . ' WHERE id = %d AND gone = 0', $row_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
+			if ( null === $found ) {
+				return 'not_found';
+			}
+			$ids = array( (int) $found );
+		}
+		return Jobs::start( InspectJob::NAME, array( 'ids' => $ids ) ) ? 'started' : 'busy';
 	}
 
 	/**
@@ -43,6 +75,12 @@ final class Checks {
 	 * Stop the check. Rows already checked keep their results.
 	 */
 	public static function cancel(): void {
+		if ( Jobs::status( InspectJob::NAME )['running'] ) {
+			$state = Jobs::state( InspectJob::NAME );
+			Jobs::cancel( InspectJob::NAME );
+			InspectJob::summarise_cancelled( $state );
+			return;
+		}
 		$phase = self::phase();
 		// Before the cancel: in the inventory phase the stored local_check state is the last run's.
 		$state = 'local' === $phase ? Jobs::state( 'local_check' ) : array();
@@ -61,21 +99,22 @@ final class Checks {
 	 * @return array{running: ?string, phase: ?string, progress: array{done: int, total: int}, last_error: ?string}
 	 */
 	public static function progress(): array {
-		$phase    = self::phase();
+		$google   = Jobs::status( InspectJob::NAME )['running'];
+		$phase    = $google ? 'google' : self::phase();
 		$progress = array(
 			'done'  => 0,
 			'total' => 0,
 		);
 		if ( null !== $phase ) {
-			$job      = array_search( $phase, self::LOCAL_JOBS, true );
+			$job      = $google ? InspectJob::NAME : array_search( $phase, self::LOCAL_JOBS, true );
 			$progress = array_intersect_key( Jobs::status( (string) $job )['progress'], $progress );
 		}
 		$error = null;
-		foreach ( array_keys( self::LOCAL_JOBS ) as $job ) {
+		foreach ( array_merge( array_keys( self::LOCAL_JOBS ), array( InspectJob::NAME ) ) as $job ) {
 			$error = $error ?? Jobs::status( $job )['last_error'];
 		}
 		return array(
-			'running'    => null === $phase ? null : 'check',
+			'running'    => $google ? 'google' : ( null === $phase ? null : 'check' ),
 			'phase'      => $phase,
 			'progress'   => array(
 				'done'  => (int) $progress['done'],

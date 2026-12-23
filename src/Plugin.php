@@ -53,6 +53,14 @@ final class Plugin {
 			)
 		);
 
+		Core\Jobs::register(
+			'inspect',
+			array(
+				'callback'   => array( Jobs\InspectJob::class, 'batch' ),
+				'time_limit' => 20,
+			)
+		);
+
 		add_action( Jobs\Drain::HOOK, array( Jobs\Drain::class, 'run' ) );
 		add_action(
 			'perfindex_drain_ping',
