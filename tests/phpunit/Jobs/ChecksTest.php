@@ -160,4 +160,33 @@ class ChecksTest extends WP_UnitTestCase {
 		$this->assertFalse( Jobs::run_batch( 'local_check' ) );
 		$this->assertSame( $checked, $this->checked_count() );
 	}
+
+	public function test_google_start_is_refused_when_busy_or_not_connected_and_one_row_runs(): void {
+		delete_option( 'perfindex_google_property' );
+		delete_option( 'perfindex_google_key' );
+		$this->assertSame( 'not_connected', Checks::start_google() );
+		update_option( 'perfindex_google_key', '{"client_email":"a@b.c","private_key":"x"}', false );
+		update_option( 'perfindex_google_property', 'sc-domain:example.org', false );
+
+		$this->assertTrue( Checks::start_local() );
+		$this->assertSame( 'busy', Checks::start_google() );
+		Checks::cancel();
+
+		$this->assertSame( 'not_found', Checks::start_google( 999999 ) );
+		$id = \Performant\IndexingStatus\Urls::insert(
+			array(
+				'url'         => 'https://example.org/one/',
+				'object_type' => 'post',
+			)
+		);
+		$this->assertSame( 'started', Checks::start_google( $id ) );
+		$this->assertSame( 'google', Checks::running() );
+		$this->assertFalse( Checks::start_local() );
+		$progress = Checks::progress();
+		$this->assertSame( 'google', $progress['phase'] );
+		$this->assertSame( 1, $progress['progress']['total'] );
+		Checks::cancel();
+		$this->assertNull( Checks::running() );
+		delete_option( Jobs::OPTION . 'inspect' );
+	}
 }

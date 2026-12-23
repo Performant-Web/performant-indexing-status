@@ -20,6 +20,48 @@ final class Client {
 	public const SITES_URL = 'https://www.googleapis.com/webmasters/v3/sites';
 
 	/**
+	 * The URL Inspection call. A constant: no filter can change it (SPEC §9).
+	 */
+	public const INSPECT_URL = 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect';
+
+	/**
+	 * Inspect one URL. No retries.
+	 *
+	 * @param string $token Access token.
+	 * @param string $url   The page's URL.
+	 * @param string $site  The stored property.
+	 * @return array{code: int, body: array<mixed>}|WP_Error A transport error as is; any HTTP answer as code and body.
+	 */
+	public static function inspect( string $token, string $url, string $site ) {
+		$response = wp_safe_remote_post(
+			self::INSPECT_URL,
+			array(
+				'timeout'     => 10,
+				'redirection' => 0,
+				'headers'     => array(
+					'Authorization' => 'Bearer ' . $token,
+					'Content-Type'  => 'application/json',
+				),
+				'body'        => wp_json_encode(
+					array(
+						'inspectionUrl' => $url,
+						'siteUrl'       => $site,
+						'languageCode'  => 'en-US',
+					)
+				),
+			)
+		);
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+		$body = json_decode( wp_remote_retrieve_body( $response ), true );
+		return array(
+			'code' => (int) wp_remote_retrieve_response_code( $response ),
+			'body' => is_array( $body ) ? $body : array(),
+		);
+	}
+
+	/**
 	 * List the properties this key can see.
 	 *
 	 * @param string $token Access token.

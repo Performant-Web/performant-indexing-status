@@ -78,4 +78,51 @@ class ClientTest extends WP_UnitTestCase {
 		$this->answer( 403, '{"error":{"errors":[{"reason":"forbidden"}]}}' );
 		$this->assertSame( 'Could not reach Google: HTTP 403', Client::sites( 'tok' )->get_error_message() );
 	}
+
+	public function test_inspect_sends_bearer_json_and_ten_second_timeout(): void {
+		$this->answer( 200, '{"a":1}' );
+		$result = Client::inspect( 'tok', 'https://example.org/p/', 'sc-domain:example.org' );
+		$this->assertSame(
+			array(
+				'code' => 200,
+				'body' => array( 'a' => 1 ),
+			),
+			$result
+		);
+		$args = $this->requests[0]['args'];
+		$this->assertSame( Client::INSPECT_URL, $this->requests[0]['url'] );
+		$this->assertSame( 10, $args['timeout'] );
+		$this->assertSame( 'Bearer tok', $args['headers']['Authorization'] );
+		$this->assertSame(
+			array(
+				'inspectionUrl' => 'https://example.org/p/',
+				'siteUrl'       => 'sc-domain:example.org',
+				'languageCode'  => 'en-US',
+			),
+			json_decode( $args['body'], true )
+		);
+	}
+
+	public function test_inspect_returns_a_transport_error_unchanged(): void {
+		add_filter(
+			'pre_http_request',
+			static function () {
+				return new \WP_Error( 'http_request_failed', 'nope' );
+			}
+		);
+		$error = Client::inspect( 'tok', 'https://example.org/', 'x' );
+		$this->assertWPError( $error );
+		$this->assertSame( 'http_request_failed', $error->get_error_code() );
+	}
+
+	public function test_inspect_non_json_body_is_empty(): void {
+		$this->answer( 502, '<html>' );
+		$this->assertSame(
+			array(
+				'code' => 502,
+				'body' => array(),
+			),
+			Client::inspect( 'tok', 'u', 's' )
+		);
+	}
 }

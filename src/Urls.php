@@ -202,6 +202,24 @@ final class Urls {
 	}
 
 	/**
+	 * The F1 rank: home, then posts, then terms, newest first. One constant for the cap and the Google run.
+	 */
+	const RANK = "ORDER BY CASE object_type WHEN 'home' THEN 0 WHEN 'post' THEN 1 ELSE 2 END, modified DESC, id DESC";
+
+	/**
+	 * The ids of the first tracked rows by the F1 rank (SPEC F6).
+	 *
+	 * @param int $limit How many.
+	 * @return list<int>
+	 */
+	public static function ranked_ids( int $limit ): array {
+		global $wpdb;
+		$table = esc_sql( Lifecycle::table() );
+		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$table} WHERE gone = 0 " . self::RANK . ' LIMIT %d', max( 0, $limit ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+		return array_map( 'intval', (array) $ids );
+	}
+
+	/**
 	 * Delete the tracked rows beyond the cap, lowest rank first: home, then posts, then terms, newest first (SPEC F1).
 	 *
 	 * @return int Rows deleted.
@@ -209,7 +227,7 @@ final class Urls {
 	public static function trim_to_cap(): int {
 		global $wpdb;
 		$table = esc_sql( Lifecycle::table() );
-		$rank  = "ORDER BY CASE object_type WHEN 'home' THEN 0 WHEN 'post' THEN 1 ELSE 2 END, modified DESC, id DESC";
+		$rank  = self::RANK;
 		// A derived table, because MySQL won't select from the table it deletes from.
 		$sql = $wpdb->prepare( "DELETE FROM {$table} WHERE id IN ( SELECT id FROM ( SELECT id FROM {$table} WHERE gone = 0 {$rank} LIMIT %d, 18446744073709551615 ) AS beyond )", self::max() ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 		return (int) $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
