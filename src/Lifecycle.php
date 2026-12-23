@@ -203,6 +203,7 @@ final class Lifecycle {
 	 */
 	private static function unschedule(): void {
 		Core\Jobs::stop_all();
+		Core\Jobs::delete_group();
 	}
 
 	/**
