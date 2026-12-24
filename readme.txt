@@ -79,6 +79,7 @@ The plugin's request to the page failed: a timeout, a DNS, TLS or connection err
 * Foot of the screen: a Keep data box, and Copy diagnostics (also in Site Health → Info) with counts, versions and log lines, never a URL or the Google key.
 * Network uninstall cleans every site, and `wp performant-indexing cleanup --network` does it ahead of time for large networks.
 * WP-CLI: `check` (with `--google` and `--limit`), `list` and `ping`, with exit codes.
+* Google tab: setup steps use Google's screen names and the Full permission, as read from Google's pages (no live account was used).
 * Google tab: steps to create a service account, paste or upload its key, pick the Search Console property, and Disconnect.
 * Pages tab, with Google connected: a Check with Google button, a Google column (Indexed or Not indexed with Google's own coverage text, and its dates), Check this URL and Open in Search Console per row, and a notice when a check finishes.
 * Google: the code that checks an uploaded service-account key, signs the token request and caches the token (no screen yet). A key that can't sign on this server is reported as such, not as refused by Google.
