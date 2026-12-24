@@ -170,6 +170,25 @@ class ScreenTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A plain 200 is "Sent" with no verifying note (F4), and a waiting row with no detail reads "next try" without a
+	 * leading comma.
+	 */
+	public function test_indexnow_cell_for_a_200_sent_row_and_a_waiting_row_without_detail(): void {
+		update_option( Key::SWITCH_OPTION, '1' );
+		$this->seed( 2 );
+		global $wpdb;
+		$wpdb->query( 'UPDATE ' . Lifecycle::table() . " SET indexnow_state = 'sent', indexnow_code = 200, indexnow_sent = '2030-01-01 10:00:00' WHERE url LIKE '%/lab-1/'" );
+		$wpdb->query( 'UPDATE ' . Lifecycle::table() . " SET indexnow_state = 'waiting', indexnow_code = NULL, indexnow_detail = '', indexnow_next_try = '2030-01-01 10:00:00' WHERE url LIKE '%/lab-2/'" );
+		$format = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
+		$when   = (string) wp_date( $format, (int) strtotime( '2030-01-01 10:00:00 UTC' ) );
+		$html   = $this->html();
+		$this->assertStringContainsString( 'Sent ' . $when, $html );
+		$this->assertStringNotContainsString( 'verifying', $html );
+		$this->assertStringContainsString( 'next try ' . $when, $html );
+		$this->assertStringNotContainsString( ', next try', $html );
+	}
+
+	/**
 	 * One more row, named apart from the lab ones.
 	 */
 	private function seed_extra(): void {
