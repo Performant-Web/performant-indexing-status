@@ -45,32 +45,47 @@ function perfindex_measure_counted( callable $work ): array {
 /**
  * Run one batch of a job through Jobs::run_batch (which sets the 20-second deadline).
  *
+ * Jobs::execute catches a throwing batch and keeps the old state, so `done` stays 0 and
+ * the time is tiny. The error is returned too, so a batch that handled nothing fails.
+ *
  * @param string $name Job name.
- * @return array{0: int, 1: float} Items handled, seconds.
+ * @return array{0: int, 1: float, 2: string} Items handled, seconds, last error ('' if none).
  */
 function perfindex_measure_batch( string $name ): array {
 	Jobs::cancel( $name );
 	Jobs::start( $name );
 	$start = microtime( true );
 	Jobs::run_batch( $name );
-	$secs = microtime( true ) - $start;
-	$done = (int) ( Jobs::state( $name )['done'] ?? 0 );
+	$secs  = microtime( true ) - $start;
+	$done  = (int) ( Jobs::state( $name )['done'] ?? 0 );
+	$error = (string) ( Jobs::status( $name )['last_error'] ?? '' );
 	Jobs::cancel( $name );
-	return array( $done, $secs );
+	return array( $done, $secs, $error );
+}
+
+/**
+ * The "; error: …" tail a batch line gets when the job threw, or '' when it did not.
+ *
+ * @param string $error Last error from the job.
+ * @return string
+ */
+function perfindex_error_suffix( string $error ): string {
+	return '' === $error ? '' : "; error: $error";
 }
 
 $perfindex_ok = true;
 switch ( $perfindex_job ) {
 	case 'inventory':
-		list( $perfindex_n, $perfindex_secs ) = perfindex_measure_batch( 'inventory' );
-		$perfindex_ok                         = $perfindex_n <= InventoryJob::BATCH && $perfindex_secs <= 20;
-		echo "inventory batch: $perfindex_n rows (500), " . round( $perfindex_secs, 2 ) . " s (20)\n";
+		// Zero handled means nothing was measured, so it fails even though it is fast.
+		list( $perfindex_n, $perfindex_secs, $perfindex_err ) = perfindex_measure_batch( 'inventory' );
+		$perfindex_ok = $perfindex_n > 0 && $perfindex_n <= InventoryJob::BATCH && $perfindex_secs <= 20 && '' === $perfindex_err;
+		echo "inventory batch: $perfindex_n rows (500), " . round( $perfindex_secs, 2 ) . " s (20)" . perfindex_error_suffix( $perfindex_err ) . "\n";
 		break;
 	case 'local':
-		LocalCheckJob::$interval              = 1.0;
-		list( $perfindex_n, $perfindex_secs ) = perfindex_measure_batch( 'local_check' );
-		$perfindex_ok                         = $perfindex_n <= LocalCheckJob::BATCH && $perfindex_secs <= 20;
-		echo "local-check batch: $perfindex_n URLs (10), " . round( $perfindex_secs, 2 ) . " s (20)\n";
+		LocalCheckJob::$interval                              = 1.0;
+		list( $perfindex_n, $perfindex_secs, $perfindex_err ) = perfindex_measure_batch( 'local_check' );
+		$perfindex_ok = $perfindex_n > 0 && $perfindex_n <= LocalCheckJob::BATCH && $perfindex_secs <= 20 && '' === $perfindex_err;
+		echo "local-check batch: $perfindex_n URLs (10), " . round( $perfindex_secs, 2 ) . " s (20)" . perfindex_error_suffix( $perfindex_err ) . "\n";
 		break;
 	case 'drain':
 		// Idle means nothing to do: no flagged, queued or gone rows. Queries of ours are those on our table.
@@ -101,7 +116,7 @@ switch ( $perfindex_job ) {
 			Screen::render();
 			ob_end_clean();
 		};
-		// Baseline as in ScreenTest::test_query_budget: core's own queries for the screen with our table empty.
+		// Baseline as in ScreenTest::test_query_budget: core's own queries with our table empty; the 8 is the delta over it.
 		$wpdb->query( "CREATE TABLE {$perfindex_table}_empty LIKE {$perfindex_table}" ); // phpcs:ignore WordPress.DB
 		$wpdb->query( "RENAME TABLE {$perfindex_table} TO {$perfindex_table}_real, {$perfindex_table}_empty TO {$perfindex_table}" ); // phpcs:ignore WordPress.DB
 		$perfindex_base = perfindex_measure_counted( $perfindex_page )[0];
