@@ -366,6 +366,52 @@ class ScreenTest extends WP_UnitTestCase {
 		return (string) ob_get_clean();
 	}
 
+	public function test_google_filter_lists_its_rows_and_counts(): void {
+		global $wpdb;
+		$this->seed( 4 );
+		$set = array(
+			'lab-1' => array( 'google_verdict' => 'pass' ),
+			'lab-2' => array( 'google_verdict' => 'neutral', 'google_reason' => 'crawled', 'google_coverage' => 'Crawled - currently not indexed' ), // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
+			'lab-3' => array( 'google_reason' => 'not-in-property' ),
+		);
+		foreach ( $set as $slug => $cols ) {
+			$wpdb->update( Lifecycle::table(), $cols, array( 'url' => home_url( "/$slug/" ) ) );
+		}
+		$expect = array( 'indexed' => 1, 'crawled' => 1, 'not-in-property' => 1, 'not-checked' => 2, 'noindex' => 0 ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
+		foreach ( $expect as $value => $n ) {
+			$this->assertCount( $n, $this->table( array( 'google' => $value ) )->items, $value );
+		}
+		$this->assertCount( 5, $this->table( array( 'google' => 'bogus' ) )->items );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		ob_start();
+		( new PagesTable( array() ) )->render();
+		$html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'All Google results', $html );
+		$this->assertStringContainsString( 'Not checked (2)', $html );
+		$this->assertStringContainsString( 'Crawled, not indexed (1)', $html );
+		$this->assertStringContainsString( 'Excluded by noindex (0)', $html );
+	}
+
+	public function test_google_cell_shows_reason_cause_fix_and_disagreements(): void {
+		$this->connect( true );
+		$html = $this->google_cell( array( 'google_verdict' => 'neutral', 'google_reason' => 'noindex', 'google_coverage' => "Excluded by 'noindex' tag", 'google_last_crawl' => '2026-01-01 00:00:00' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
+		$this->assertStringContainsString( 'Excluded by noindex', $html );
+		$this->assertStringContainsString( 'Google saw a noindex instruction on the page.', $html );
+		$this->assertStringContainsString( '<em>Run the local check', $html );
+		$this->assertStringContainsString( 'Google saw noindex on January 1, 2026; the page has none now.', $html );
+	}
+
+	public function test_google_cell_pass_with_local_robots_disagrees(): void {
+		global $wpdb;
+		$this->connect( true );
+		$this->seed( 1, 'robots' );
+		$wpdb->update( Lifecycle::table(), array( 'google_verdict' => 'pass' ), array( 'object_type' => 'post' ) );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		ob_start();
+		( new PagesTable( array() ) )->render();
+		$this->assertStringContainsString( 'Google will drop this page at its next visit.', (string) ob_get_clean() );
+	}
+
 	public function test_google_column_lines(): void {
 		$this->connect( true );
 		$html = $this->google_cell( array( 'google_verdict' => 'pass', 'google_checked' => '2026-01-02 03:04:05', 'google_last_crawl' => '2026-01-01 00:00:00', 'google_link' => 'https://search.google.com/x?id=1' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing

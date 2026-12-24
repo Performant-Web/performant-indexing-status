@@ -18,6 +18,7 @@ use Performant\IndexingStatus\IndexNow\Queue;
 use Performant\IndexingStatus\Jobs\Checks;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\LocalCheck\Analyzer;
+use Performant\IndexingStatus\Reasons;
 use Performant\IndexingStatus\Status;
 use WP_List_Table;
 
@@ -35,7 +36,7 @@ final class PagesTable extends WP_List_Table {
 	const PER_PAGE = 50;
 
 	/**
-	 * Query arguments: paged, local, subtype, s, orderby, order.
+	 * Query arguments: paged, local, google, subtype, s, orderby, order.
 	 *
 	 * @var array<string, string>
 	 */
@@ -65,6 +66,7 @@ final class PagesTable extends WP_List_Table {
 		$this->query = $query + array(
 			'paged'   => '',
 			'local'   => '',
+			'google'  => '',
 			'subtype' => '',
 			's'       => '',
 			'orderby' => '',
@@ -147,6 +149,9 @@ final class PagesTable extends WP_List_Table {
 		if ( in_array( $this->query['local'], Analyzer::statuses(), true ) ) {
 			$where .= $wpdb->prepare( ' AND local_status = %s', $this->query['local'] );
 		}
+		if ( in_array( $this->query['google'], self::google_values(), true ) ) {
+			$where .= ' AND ' . self::google_where( $this->query['google'] );
+		}
 		if ( '' !== $this->query['subtype'] ) {
 			$where .= 'home' === $this->query['subtype']
 				? " AND object_type = 'home'"
@@ -156,6 +161,58 @@ final class PagesTable extends WP_List_Table {
 			$where .= $wpdb->prepare( ' AND url LIKE %s', '%' . $wpdb->esc_like( $this->query['s'] ) . '%' );
 		}
 		return $where;
+	}
+
+	/**
+	 * The values of the Google filter, in the order the select shows them (SPEC F6).
+	 *
+	 * @return array<int, string>
+	 */
+	public static function google_values(): array {
+		return array_merge( array( 'indexed', 'not-checked', 'not-in-property' ), Reasons::KEYS );
+	}
+
+	/**
+	 * The WHERE fragment for one Google filter value (the screen and `list --google` share it). Callers pass a value from google_values().
+	 *
+	 * @param string $value indexed, not-checked, not-in-property or a reason key.
+	 */
+	public static function google_where( string $value ): string {
+		global $wpdb;
+		if ( 'indexed' === $value ) {
+			return "google_verdict = 'pass'";
+		}
+		if ( 'not-checked' === $value ) {
+			return 'google_verdict IS NULL AND google_reason IS NULL';
+		}
+		return $wpdb->prepare( 'google_reason = %s', $value );
+	}
+
+	/**
+	 * Tracked rows per Google filter value, from one grouped query.
+	 *
+	 * @return array<string, int>
+	 */
+	private function google_counts(): array {
+		global $wpdb;
+		$table      = esc_sql( Lifecycle::table() );
+		$suppressed = $wpdb->suppress_errors( true );
+		$rows       = (array) $wpdb->get_results( "SELECT google_verdict = 'pass' AS pass, google_reason, COUNT(*) AS n FROM {$table} WHERE gone = 0 GROUP BY google_verdict = 'pass', google_reason", ARRAY_A );
+		$wpdb->suppress_errors( $suppressed );
+		$counts = array_fill_keys( self::google_values(), 0 );
+		foreach ( $rows as $row ) {
+			$reason = (string) $row['google_reason'];
+			$n      = (int) $row['n'];
+			if ( '1' === (string) $row['pass'] ) {
+				$counts['indexed'] += $n;
+			} elseif ( null === $row['pass'] && '' === $reason ) {
+				$counts['not-checked'] += $n;
+			}
+			if ( isset( $counts[ $reason ] ) && 'indexed' !== $reason && 'not-checked' !== $reason ) {
+				$counts[ $reason ] += $n;
+			}
+		}
+		return $counts;
 	}
 
 	/**
@@ -217,6 +274,11 @@ final class PagesTable extends WP_List_Table {
 		foreach ( Analyzer::statuses() as $status ) {
 			printf( '<option value="%s"%s>%s (%s)</option>', esc_attr( $status ), selected( $this->query['local'], $status, false ), esc_html( Analyzer::label( $status ) ), esc_html( number_format_i18n( $counts[ $status ] ?? 0 ) ) );
 		}
+		echo '</select><label class="screen-reader-text" for="perfindex-google">' . esc_html__( 'Google result', 'performant-indexing-status' ) . '</label><select name="google" id="perfindex-google"><option value="">' . esc_html__( 'All Google results', 'performant-indexing-status' ) . '</option>';
+		foreach ( $this->google_counts() as $value => $count ) {
+			$label = Reasons::filter_label( $value ) ?: Reasons::label( $value ); // phpcs:ignore Universal.Operators.DisallowShortTernary -- empty means "not a filter value".
+			printf( '<option value="%s"%s>%s (%s)</option>', esc_attr( $value ), selected( $this->query['google'], $value, false ), esc_html( $label ), esc_html( number_format_i18n( $count ) ) );
+		}
 		echo '</select><label class="screen-reader-text" for="perfindex-subtype">' . esc_html__( 'Type', 'performant-indexing-status' ) . '</label><select name="subtype" id="perfindex-subtype"><option value="">' . esc_html__( 'All types', 'performant-indexing-status' ) . '</option>';
 		foreach ( $this->subtypes() as $slug => $name ) {
 			printf( '<option value="%s"%s>%s</option>', esc_attr( $slug ), selected( $this->query['subtype'], $slug, false ), esc_html( $name ) );
@@ -243,7 +305,7 @@ final class PagesTable extends WP_List_Table {
 	 * The empty state.
 	 */
 	public function no_items(): void {
-		if ( '' !== $this->query['local'] || '' !== $this->query['subtype'] || '' !== $this->query['s'] ) {
+		if ( '' !== $this->query['local'] || '' !== $this->query['google'] || '' !== $this->query['subtype'] || '' !== $this->query['s'] ) {
 			esc_html_e( 'No pages match these filters.', 'performant-indexing-status' );
 			return;
 		}
@@ -305,8 +367,8 @@ final class PagesTable extends WP_List_Table {
 	private function google_result( array $item ): string {
 		$pass = 'pass' === $item['google_verdict'];
 		$out  = '<strong>' . ( $pass ? esc_html__( 'Indexed', 'performant-indexing-status' ) : esc_html__( 'Not indexed', 'performant-indexing-status' ) ) . '</strong>';
-		if ( ! $pass && ! empty( $item['google_coverage'] ) ) {
-			$out .= '<br>' . esc_html( $item['google_coverage'] );
+		if ( ! $pass ) {
+			$out .= $this->google_reason_lines( $item );
 		}
 		if ( ! empty( $item['google_checked'] ) ) {
 			/* translators: %s: date and time. */
@@ -319,6 +381,25 @@ final class PagesTable extends WP_List_Table {
 		if ( ! $pass && ! empty( $item['google_canonical'] ) && $item['google_canonical'] !== $item['google_user_canonical'] ) {
 			/* translators: %s: a URL. */
 			$out .= '<br>' . esc_html( sprintf( __( 'Google chose %s', 'performant-indexing-status' ), $item['google_canonical'] ) );
+		}
+		$line = Reasons::disagreement( $item );
+		return $out . ( null === $line ? '' : '<br>' . esc_html( $line ) );
+	}
+
+	/**
+	 * The reason's name (Google's own words for `other`), then its cause, fix and guide.
+	 *
+	 * @param array<string, mixed> $item A not-indexed row.
+	 */
+	private function google_reason_lines( array $item ): string {
+		$key   = (string) ( $item['google_reason'] ?? '' );
+		$key   = in_array( $key, Reasons::KEYS, true ) ? $key : Reasons::key( $item['google_coverage'] ?? null );
+		$words = 'other' === $key ? (string) ( $item['google_coverage'] ?? '' ) : Reasons::label( $key );
+		$out   = '' === $words ? '' : '<br>' . esc_html( $words );
+		$out  .= '<br>' . esc_html( Reasons::cause( $key ) ) . '<br><em>' . esc_html( Reasons::fix( $key ) ) . '</em>';
+		$guide = Reasons::guide( $key );
+		if ( null !== $guide ) {
+			$out .= ' <a href="' . esc_url( $guide ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Learn more', 'performant-indexing-status' ) . '</a>';
 		}
 		return $out;
 	}
