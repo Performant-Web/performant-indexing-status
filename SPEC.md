@@ -463,8 +463,8 @@ Edge cases to test, each with its expected result: a site in a subdirectory (the
 
 ## 15. Open questions
 
-1. **The exact `coverageState` strings and verdict values** in F6 are Search Console's wording as known when this was written, not read from the API on 2026-12-19. *The Reasons work starts only once recorded responses are in the lab (the first task of milestone 3: record them from a real property). Unknown strings already fall to `other`, so nothing else waits on this.*
-2. **The least Search Console permission that allows URL inspection for a service account** (Restricted or Full). Google's page was not read. *Confirmed against a real property before the F7 instructions are written.*
+1. **The exact `coverageState` strings and verdict values** in F6. *Partly answered 2026-12-24, from inspections of a property we own (`tests/e2e/fixtures/google/`): "Submitted and indexed" (verdict `PASS`), "Discovered - currently not indexed", "Page with redirect" and "URL is unknown to Google" (all `NEUTRAL`) are word for word as F6 has them. The property has no page in the other states, so those strings stay Search Console's wording as known when this was written. The Reasons work no longer waits: a string that turns out different falls to `other` and is shown verbatim (Must never 7).* Also seen: inspecting a URL outside the property was answered **403** `PERMISSION_DENIED` ("You do not own this site, or the inspected URL is not part of this property."), not the 400 in F6's answer table. How the job should tell that apart from lost access is its own issue.
+2. **The least Search Console permission that allows URL inspection for a service account** (Restricted or Full). Google's page was not read. *Confirmed against a real property before the F7 instructions are written.* *2026-12-24: an Owner can; Restricted and Full are still unread.*
 3. **Which engines IndexNow reaches today.** The plugin's copy says "IndexNow's participating search engines" without a list, so it stays true. *Checked for the readme only.*
 4. **The guide addresses for `Reasons::GUIDES`.** Until a guide exists its key shows no link.
 
