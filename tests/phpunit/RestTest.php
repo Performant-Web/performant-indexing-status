@@ -51,7 +51,9 @@ class RestTest extends WP_UnitTestCase {
 		// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals -- core's global.
 		global $wp_rest_server;
 		$wp_rest_server = null;
+		unset( $GLOBALS['wp_rest_auth_cookie'] );
 		// phpcs:enable WordPress.NamingConventions.PrefixAllGlobals
+		unset( $_SERVER['HTTP_X_WP_NONCE'] );
 		parent::tear_down();
 	}
 
@@ -347,6 +349,51 @@ class RestTest extends WP_UnitTestCase {
 		$this->assertSame( 403, $this->request( $method, $route )->get_status() );
 		wp_set_current_user( 0 );
 		$this->assertSame( 401, $this->request( $method, $route )->get_status() );
+	}
+
+	/**
+	 * Run the cookie check a browser request gets before the route. rest_do_request() skips it, so the tests call core's filter.
+	 *
+	 * @param string|null $nonce The wp_rest nonce to send, or null to send none.
+	 * @return mixed Core's result for rest_authentication_errors.
+	 */
+	private function as_cookie_request( ?string $nonce ) {
+		// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals -- core's global and hook.
+		$GLOBALS['wp_rest_auth_cookie'] = true;
+		unset( $_REQUEST['_wpnonce'] );
+		if ( null === $nonce ) {
+			unset( $_SERVER['HTTP_X_WP_NONCE'] );
+		} else {
+			$_SERVER['HTTP_X_WP_NONCE'] = $nonce;
+		}
+		// A valid nonce makes core send a refreshed X-WP-Nonce header, which PHPUnit cannot send after its output.
+		global $wp_rest_server;
+		$server         = $wp_rest_server;
+		$wp_rest_server = new class() extends WP_REST_Server {
+			public function send_header( $key, $value ) {
+				unset( $key, $value ); // Records nothing: the header cannot be sent under PHPUnit.
+			}
+		};
+		try {
+			return apply_filters( 'rest_authentication_errors', null );
+		} finally {
+			$wp_rest_server = $server; // The routes live on the original server.
+		}
+		// phpcs:enable WordPress.NamingConventions.PrefixAllGlobals
+	}
+
+	public function test_cookie_request_without_a_nonce_answers_401_and_starts_nothing(): void {
+		$this->as_cookie_request( null );
+		$this->assertSame( 0, get_current_user_id(), 'Core logs the cookie user out when no REST nonce is sent.' );
+		$this->assertSame( 401, $this->request( 'POST', '/check' )->get_status() );
+		$this->assertFalse( Jobs::status( 'inventory' )['running'] );
+	}
+
+	public function test_cookie_request_with_a_valid_nonce_answers_202(): void {
+		$admin = get_current_user_id();
+		$this->as_cookie_request( wp_create_nonce( 'wp_rest' ) );
+		$this->assertSame( $admin, get_current_user_id(), 'A valid nonce keeps the cookie user.' );
+		$this->assertSame( 202, $this->request( 'POST', '/check' )->get_status() );
 	}
 
 	public function test_capability_filter_lets_an_editor_in(): void {
