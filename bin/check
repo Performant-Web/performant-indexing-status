@@ -313,6 +313,33 @@ check_budget() {
 	fi
 }
 
+# SPEC §10 / §12 (Must never 6), nightly only: the batches and the screen at the
+# row cap. Inventory needs real posts (wp post generate); the rest use rows
+# seeded straight into the table (tests/fixtures/urls). Leaves a big dev site
+# behind, so it runs last; bin/dev reset gives a fresh one.
+check_large_data() {
+	local f=tests/fixtures/urls
+	# shellcheck disable=SC2016 # expands inside the stack
+	step large large-data.log 'set -e
+		w() { runuser -u www-data -- wp "$@"; }
+		rc=0
+		m() { w eval-file '"$f"'/measure.php $1 || rc=1; }
+		have=$(w post list --post_type=post --post_status=publish --format=count)
+		[ "$have" -ge 20000 ] || w post generate --count=$((20000 - have)) --post_author=1 >/dev/null
+		w eval "\\Performant\\IndexingStatus\\Lifecycle::ensure_table();" >/dev/null
+		m inventory
+		w eval-file '"$f"'/seed.php 5000
+		m screen
+		w eval-file '"$f"'/seed.php 20000
+		m screen; m drain; m local
+		exit $rc'
+	if [ "$STATUS" = 0 ]; then
+		report PASS "Large data" "$(paste -sd';' "$LOGS/large-data.log" | cut -c1-160)" "$SECS"
+	else
+		report FAIL "Large data" "SPEC §10 budget over: $(grep -v '^Seeded\|^Success' "$LOGS/large-data.log" | tail -n 4 | paste -sd';')" "$SECS"
+	fi
+}
+
 # Plugin Check on the distributable, as CI's plugin-check job runs it
 # (wordpress/plugin-check-action): the repo minus .distignore, active in place
 # of the dev copy, with Plugin Check's CLI. Errors fail, warnings only count.
@@ -420,7 +447,7 @@ main() {
 		check_phpunit "PHPUnit multisite" phpunit-multisite.log "WP_MULTISITE=1"
 		check_budget
 		check_plugin_check
-		if [ "$MODE" = gate ]; then check_e2e_changed; else check_e2e; fi
+		if [ "$MODE" = gate ]; then check_e2e_changed; else check_e2e; check_large_data; fi
 	else
 		local -a changed php lintable analysable js classes specs
 		mapfile -t changed < <(changed_files)
