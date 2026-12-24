@@ -216,6 +216,8 @@ class ScreenTest extends WP_UnitTestCase {
 		);
 
 		$this->delete_plugin_options();
+		// Connected, so the per-row Property::state() call in the Google column is inside the budget.
+		$this->connect( true );
 		list( $baseline ) = $this->render_counting_queries();
 
 		$this->seed( $rows );
@@ -419,17 +421,43 @@ class ScreenTest extends WP_UnitTestCase {
 	}
 
 	public function test_notice_after_a_finished_200_row_run(): void {
+		$this->finish_google_run( 200 );
+		$this->assertStringContainsString( 'Checked the 200 most recently changed pages', $this->render_page() );
+	}
+
+	public function test_notice_for_fewer_than_200_pages(): void {
+		$this->finish_google_run( 50 );
+		$this->assertStringContainsString( 'Checked all 50 pages with Google', $this->render_page() );
+	}
+
+	public function test_notice_shows_once_after_a_run(): void {
+		$this->finish_google_run( 50 );
+		$this->assertStringContainsString( 'Checked all 50 pages with Google', $this->render_page(), 'the first render after the run shows it' );
+		$this->assertStringNotContainsString( 'Checked all 50 pages with Google', $this->render_page(), 'the second render does not: the transient was consumed' );
+	}
+
+	/**
+	 * Connected, with one row, and a Google run that finished just now over $total pages.
+	 *
+	 * @param int $total Pages the run checked.
+	 */
+	private function finish_google_run( int $total ): void {
 		$this->connect( true );
 		$this->seed( 1 );
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
 		delete_transient( 'perfindex_google_done' );
 		update_option(
 			'perfindex_job_' . InspectJob::NAME,
-			array_merge( (array) get_option( 'perfindex_job_' . InspectJob::NAME, array() ), array( 'running' => false, 'finished' => gmdate( 'Y-m-d H:i:s' ), 'progress' => array( 'done' => 200, 'total' => 200 ) ) ) // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
+			array_merge( (array) get_option( 'perfindex_job_' . InspectJob::NAME, array() ), array( 'running' => false, 'finished' => gmdate( 'Y-m-d H:i:s' ), 'progress' => array( 'done' => $total, 'total' => $total ) ) ) // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
 		);
+	}
+
+	/**
+	 * The Pages tab's HTML as an administrator sees it.
+	 */
+	private function render_page(): string {
 		ob_start();
 		Screen::render();
-		$page = (string) ob_get_clean();
-		$this->assertStringContainsString( 'Checked the 200 most recently changed pages', $page );
+		return (string) ob_get_clean();
 	}
 }
