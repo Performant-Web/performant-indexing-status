@@ -373,6 +373,67 @@ check_plugin_check() {
 	fi
 }
 
+# check_deps: SPEC §12 P4. The build (the tree minus .distignore, the files Plugin
+# Check gets) may not carry a third-party runtime library: composer's require
+# holds only php and ext-*, there is no vendor/, and no shipped PHP file is in
+# another namespace or names a Google client. Our own CORE under src/Core/ passes.
+check_deps() {
+	local start=$SECONDS files hit
+	if ! files="$(build_files)"; then
+		report FAIL Deps "couldn't list the build" "$((SECONDS - start))"
+		return 0
+	fi
+	hit="$(deps_offence "$files")"
+	if [ -z "$hit" ]; then
+		report PASS Deps "no third-party runtime package in the build" "$((SECONDS - start))"
+	else
+		report FAIL Deps "SPEC §12 P4: $hit" "$((SECONDS - start))"
+	fi
+}
+
+# build_files: the build's regular files, relative to the plugin folder, one per line.
+build_files() {
+	tar -cf - --exclude-from=.distignore . | tar -tf - | sed 's#^\./##' |
+		while IFS= read -r f; do [ -f "$f" ] && echo "$f"; done
+}
+
+# deps_offence LIST: the first offence among the build's files (LIST, one per
+# line), or nothing. composer.json is the source manifest, which .distignore
+# leaves out of the build, so it is read from the repo. A file it can't read
+# counts as an offence, never a pass.
+deps_offence() {
+	local list=$1 f hit req
+	if [ ! -f composer.json ]; then
+		echo "composer.json is missing"
+		return 0
+	fi
+	if ! req="$(jq -r '(.require // {}) | keys[]' composer.json)"; then
+		echo "composer.json doesn't parse"
+		return 0
+	fi
+	hit="$(grep -vxE 'php|ext-.+' <<<"$req" | head -n1 || true)"
+	if [ -n "$hit" ]; then
+		echo "third-party runtime package in composer.json require: $hit"
+		return 0
+	fi
+	if grep -q '^vendor/' <<<"$list"; then
+		echo "vendor/ is in the build"
+		return 0
+	fi
+	while IFS= read -r f; do
+		case "$f" in *.php) ;; *) continue ;; esac
+		hit="$(grep -hE '^[[:space:]]*namespace[[:space:]]' "$f" | grep -vE '^[[:space:]]*namespace[[:space:]]+Performant\\IndexingStatus([\;[:space:]]|$)' | head -n1 || true)"
+		if [ -n "$hit" ]; then
+			echo "$f declares a namespace outside Performant\\IndexingStatus: $hit"
+			return 0
+		fi
+		if grep -qE 'Google_Client|google/apiclient|vendor/autoload' "$f"; then
+			echo "$f refers to a Google client or the vendor autoloader"
+			return 0
+		fi
+	done <<<"$list"
+}
+
 debug_log_size() {
 	in_stack "stat -c %s $DEBUG_LOG 2>/dev/null || echo 0" | tr -dc 0-9
 }
@@ -447,6 +508,7 @@ main() {
 		check_phpunit "PHPUnit multisite" phpunit-multisite.log "WP_MULTISITE=1"
 		check_budget
 		check_plugin_check
+		check_deps
 		if [ "$MODE" = gate ]; then check_e2e_changed; else check_e2e; check_large_data; fi
 	else
 		local -a changed php lintable analysable js classes specs
