@@ -359,6 +359,7 @@ class RestTest extends WP_UnitTestCase {
 	 */
 	private function as_cookie_request( ?string $nonce ) {
 		// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals -- core's global and hook.
+		// Core's filter reads this global, not a login cookie in $_COOKIE, so the helper sets the flag the filter checks.
 		$GLOBALS['wp_rest_auth_cookie'] = true;
 		unset( $_REQUEST['_wpnonce'] );
 		if ( null === $nonce ) {
@@ -391,7 +392,9 @@ class RestTest extends WP_UnitTestCase {
 
 	public function test_cookie_request_with_a_valid_nonce_answers_202(): void {
 		$admin = get_current_user_id();
-		$this->as_cookie_request( wp_create_nonce( 'wp_rest' ) );
+
+		$result = $this->as_cookie_request( wp_create_nonce( 'wp_rest' ) );
+		$this->assertTrue( $result, 'Core accepts a valid REST nonce; a bad one returns an error.' );
 		$this->assertSame( $admin, get_current_user_id(), 'A valid nonce keeps the cookie user.' );
 		$this->assertSame( 202, $this->request( 'POST', '/check' )->get_status() );
 	}
