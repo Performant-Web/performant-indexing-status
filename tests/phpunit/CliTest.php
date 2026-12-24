@@ -285,6 +285,69 @@ class CliTest extends WP_UnitTestCase {
 		}
 	}
 
+	/**
+	 * `not-checked` means no verdict and no reason (#96, changed in #126), not "google_checked is NULL": a row Google
+	 * was asked about, with neither a verdict nor a reason, is still not checked, and a row with a reason is not.
+	 */
+	public function test_list_google_not_checked_is_no_verdict_and_no_reason(): void {
+		$this->row( array( 'url' => home_url( '/never/' ) ) );
+		$this->row(
+			array(
+				'url'            => home_url( '/asked-no-answer/' ),
+				'google_checked' => '2026-01-01 00:00:00',
+			)
+		);
+		$this->row(
+			array(
+				'url'            => home_url( '/has-reason/' ),
+				'google_reason'  => 'crawled',
+				'google_checked' => '2026-01-01 00:00:00',
+			)
+		);
+		WP_CLI::reset();
+		( new Cli() )->list_(
+			array(),
+			array(
+				'google' => 'not-checked',
+				'format' => 'json',
+			)
+		);
+		$listed = json_decode( implode( "\n", WP_CLI::$lines ), true );
+		$urls   = array_column( (array) $listed, 'url' );
+		sort( $urls );
+		$this->assertSame( array( home_url( '/asked-no-answer/' ), home_url( '/never/' ) ), $urls );
+	}
+
+	/**
+	 * `not-in-property` lists only the rows whose reason is that value (SPEC F8, the `list` filter).
+	 */
+	public function test_list_google_not_in_property_lists_only_those_rows(): void {
+		$this->row(
+			array(
+				'url'           => home_url( '/gone-property/' ),
+				'google_reason' => 'not-in-property',
+			)
+		);
+		$this->row(
+			array(
+				'url'            => home_url( '/other/' ),
+				'google_reason'  => 'crawled',
+				'google_checked' => '2026-01-01 00:00:00',
+			)
+		);
+		WP_CLI::reset();
+		( new Cli() )->list_(
+			array(),
+			array(
+				'google' => 'not-in-property',
+				'format' => 'csv',
+			)
+		);
+		$rows = $this->csv();
+		$this->assertCount( 2, $rows );
+		$this->assertSame( home_url( '/gone-property/' ), $rows[1][0] );
+	}
+
 	public function test_list_is_in_the_f1_rank(): void {
 		$this->row(
 			array(
