@@ -47,6 +47,15 @@ test.describe( 'Google status on the Pages tab', () => {
 		await first.getByRole( 'button', { name: 'Check this URL' } ).click();
 		await expect( rows.first().locator( 'td.column-google' ) ).toContainText( "Not checked: Google says this URL isn't part of the connected property", { timeout: 120_000 } );
 
+		// Reasons tab: the groups with counts, and a line opens the filtered Pages tab.
+		await page.getByRole( 'link', { name: 'Reasons', exact: true } ).click();
+		const indexed = page.locator( '.perfindex-reasons-google li', { hasText: 'Indexed' } );
+		await expect( indexed ).toContainText( /\d+/ );
+		await expect( page.locator( '.perfindex-reasons-google li', { hasText: "Not in the connected property" } ) ).toContainText( '1' );
+		await indexed.getByRole( 'link', { name: 'Indexed' } ).click();
+		await expect( page.locator( 'table.wp-list-table tbody tr td.column-google' ).first() ).toContainText( 'Indexed' );
+		await expect( page.locator( 'table.wp-list-table tbody tr td.column-google', { hasText: 'Not checked' } ) ).toHaveCount( 0 );
+
 		expect( ( await page.locator( '.wrap' ).innerText() ).toLowerCase() ).not.toContain( 'instant' );
 		expect( JSON.stringify( labGoogleSeen() ) ).not.toContain( 'indexing.googleapis.com' );
 	} );

@@ -193,7 +193,7 @@ final class PagesTable extends WP_List_Table {
 	 *
 	 * @return array<string, int>
 	 */
-	private function google_counts(): array {
+	public static function google_counts(): array {
 		global $wpdb;
 		$table      = esc_sql( Lifecycle::table() );
 		$suppressed = $wpdb->suppress_errors( true );
@@ -275,7 +275,7 @@ final class PagesTable extends WP_List_Table {
 			printf( '<option value="%s"%s>%s (%s)</option>', esc_attr( $status ), selected( $this->query['local'], $status, false ), esc_html( Analyzer::label( $status ) ), esc_html( number_format_i18n( $counts[ $status ] ?? 0 ) ) );
 		}
 		echo '</select><label class="screen-reader-text" for="perfindex-google">' . esc_html__( 'Google result', 'performant-indexing-status' ) . '</label><select name="google" id="perfindex-google"><option value="">' . esc_html__( 'All Google results', 'performant-indexing-status' ) . '</option>';
-		foreach ( $this->google_counts() as $value => $count ) {
+		foreach ( self::google_counts() as $value => $count ) {
 			$label = Reasons::filter_label( $value ) ?: Reasons::label( $value ); // phpcs:ignore Universal.Operators.DisallowShortTernary -- empty means "not a filter value".
 			printf( '<option value="%s"%s>%s (%s)</option>', esc_attr( $value ), selected( $this->query['google'], $value, false ), esc_html( $label ), esc_html( number_format_i18n( $count ) ) );
 		}

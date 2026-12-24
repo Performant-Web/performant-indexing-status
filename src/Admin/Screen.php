@@ -34,7 +34,9 @@ final class Screen {
 		if ( $has_table ) {
 			self::render_check_controls();
 			self::render_tabs();
-			if ( 'indexnow' === self::tab() ) {
+			if ( 'reasons' === self::tab() ) {
+				( new ReasonsTab() )->render();
+			} elseif ( 'indexnow' === self::tab() ) {
 				( new IndexNowTab( self::log_page() ) )->render();
 			} elseif ( 'google' === self::tab() ) {
 				( new GoogleTab() )->render();
@@ -54,7 +56,7 @@ final class Screen {
 	public static function query(): array {
 		$query = array();
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- reading filters from the address of a read-only view.
-		foreach ( array( 'paged', 'local', 'subtype', 's', 'orderby', 'order' ) as $key ) {
+		foreach ( array( 'paged', 'local', 'google', 'subtype', 's', 'orderby', 'order' ) as $key ) {
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			$query[ $key ] = isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) ? sanitize_text_field( wp_unslash( $_GET[ $key ] ) ) : '';
 		}
@@ -62,12 +64,12 @@ final class Screen {
 	}
 
 	/**
-	 * The tab asked for: pages, indexnow or google.
+	 * The tab asked for: pages, reasons, indexnow or google.
 	 */
 	public static function tab(): string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- reading the tab from the address of a read-only view.
 		$tab = isset( $_GET['tab'] ) && is_string( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : '';
-		return in_array( $tab, array( 'indexnow', 'google' ), true ) ? $tab : 'pages';
+		return in_array( $tab, array( 'reasons', 'indexnow', 'google' ), true ) ? $tab : 'pages';
 	}
 
 	/**
@@ -140,13 +142,14 @@ final class Screen {
 	}
 
 	/**
-	 * The tabs that exist: Pages, IndexNow and Google.
+	 * The tabs that exist: Pages, Reasons, IndexNow and Google.
 	 */
 	private static function render_tabs(): void {
 		$current = self::tab();
 		echo '<nav class="nav-tab-wrapper">';
 		foreach ( array(
 			'pages'    => __( 'Pages', 'performant-indexing-status' ),
+			'reasons'  => __( 'Reasons', 'performant-indexing-status' ),
 			'indexnow' => __( 'IndexNow', 'performant-indexing-status' ),
 			'google'   => __( 'Google', 'performant-indexing-status' ),
 		) as $slug => $label ) {
