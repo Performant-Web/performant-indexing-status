@@ -49,10 +49,15 @@ test.describe( 'Google status on the Pages tab', () => {
 
 		// Reasons tab: the groups with counts, and a line opens the filtered Pages tab.
 		await page.getByRole( 'link', { name: 'Reasons', exact: true } ).click();
-		const indexed = page.locator( '.perfindex-reasons-google li', { hasText: 'Indexed' } );
+		// Exact link names: a substring match would also hit "Crawled, not indexed" and "Discovered, not indexed".
+		const googleLines = page.locator( '.perfindex-reasons-google li' );
+		const indexed = googleLines.filter( { has: page.getByRole( 'link', { name: 'Indexed', exact: true } ) } );
+		await expect( indexed ).toHaveCount( 1 );
 		await expect( indexed ).toContainText( /\d+/ );
-		await expect( page.locator( '.perfindex-reasons-google li', { hasText: "Not in the connected property" } ) ).toContainText( '1' );
-		await indexed.getByRole( 'link', { name: 'Indexed' } ).click();
+		const notInProperty = googleLines.filter( { has: page.getByRole( 'link', { name: 'Not in the connected property', exact: true } ) } );
+		await expect( notInProperty ).toHaveCount( 1 );
+		await expect( notInProperty ).toContainText( '1' );
+		await indexed.getByRole( 'link', { name: 'Indexed', exact: true } ).click();
 		await expect( page.locator( 'table.wp-list-table tbody tr td.column-google' ).first() ).toContainText( 'Indexed' );
 		await expect( page.locator( 'table.wp-list-table tbody tr td.column-google', { hasText: 'Not checked' } ) ).toHaveCount( 0 );
 
