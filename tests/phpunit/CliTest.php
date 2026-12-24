@@ -156,6 +156,16 @@ class CliTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Switch IndexNow on and store a key, so there is a key that must not show in any output.
+	 *
+	 * @return string The key.
+	 */
+	private function key_on(): string {
+		update_option( Key::SWITCH_OPTION, 1 );
+		return Key::ensure();
+	}
+
+	/**
 	 * What the last `list --format=csv` printed, parsed.
 	 *
 	 * @return array<int, array<int, string|null>>
@@ -165,6 +175,7 @@ class CliTest extends WP_UnitTestCase {
 	}
 
 	public function test_check_runs_both_jobs_and_prints_the_counts(): void {
+		$key = $this->key_on();
 		self::factory()->post->create_many( 3 );
 		$cli = new Cli();
 		$this->assertSame( 0, $this->exit_code( fn() => $cli->check() ) );
@@ -172,6 +183,25 @@ class CliTest extends WP_UnitTestCase {
 		$this->assertFalse( Jobs::status( 'inventory' )['running'] );
 		$this->assertFalse( Jobs::status( 'local_check' )['running'] );
 		$this->assertGreaterThanOrEqual( 3, (int) preg_replace( '/\D+(\d+) pages.*/', '$1', (string) end( WP_CLI::$lines ) ) );
+		$this->assertStringNotContainsString( $key, implode( "\n", WP_CLI::$lines ), 'check never prints the IndexNow key' );
+	}
+
+	public function test_a_clean_check_after_a_failed_one_exits_0(): void {
+		self::factory()->post->create_many( 2 );
+		// What a failed earlier run left behind: both jobs stopped on an error, neither running.
+		foreach ( array( 'inventory', 'local_check' ) as $job ) {
+			update_option(
+				Jobs::OPTION . $job,
+				array(
+					'running'    => false,
+					'last_error' => 'Stale error from the earlier run',
+				),
+				false
+			);
+		}
+		$this->assertSame( 0, $this->exit_code( fn() => ( new Cli() )->check() ) );
+		$this->assertStringNotContainsString( 'Stale error', implode( "\n", WP_CLI::$lines ) );
+		$this->assertStringContainsString( 'Success: Checked', implode( "\n", WP_CLI::$lines ) );
 	}
 
 	public function test_a_second_check_while_one_runs_exits_1(): void {
@@ -207,6 +237,16 @@ class CliTest extends WP_UnitTestCase {
 		$this->assertCount( 3, $rows );
 		$this->assertSame( 'noindex', $rows[1][2] );
 		$this->assertSame( 'noindex', $rows[2][2] );
+	}
+
+	public function test_list_never_prints_the_key_in_any_format(): void {
+		$key = $this->key_on();
+		$this->row( array( 'local_status' => 'indexable' ) );
+		foreach ( array( 'table', 'json', 'csv' ) as $format ) {
+			WP_CLI::reset();
+			$this->assertSame( 0, $this->exit_code( fn() => ( new Cli() )->list_( array(), array( 'format' => $format ) ) ), $format );
+			$this->assertStringNotContainsString( $key, implode( "\n", WP_CLI::$lines ), $format );
+		}
 	}
 
 	public function test_list_google_filters(): void {
