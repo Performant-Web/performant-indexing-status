@@ -202,11 +202,15 @@ class ScreenTest extends WP_UnitTestCase {
 	 * queries for the same screen with our table empty. The first page holds real posts and terms, so the title
 	 * lookups run (SPEC F8: "titles … within the query budget").
 	 *
+	 * The Google filter case runs the filtered query the Pages tab makes when a reason is chosen (SPEC F6).
+	 *
 	 * @dataProvider sizes
 	 *
-	 * @param int $rows Rows to seed.
+	 * @param int    $rows   Rows to seed.
+	 * @param string $google A Google filter, or '' for none.
 	 */
-	public function test_query_budget( int $rows ): void {
+	public function test_query_budget( int $rows, string $google ): void {
+		global $wpdb;
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
 		$saved_get = $_GET; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- restored below.
 		// Oldest local check first, so the three terms seeded below land on page one (F1 ranks terms last).
@@ -214,6 +218,9 @@ class ScreenTest extends WP_UnitTestCase {
 			'orderby' => 'checked',
 			'order'   => 'asc',
 		);
+		if ( '' !== $google ) {
+			$_GET['google'] = $google;
+		}
 
 		$this->delete_plugin_options();
 		// Connected, so the per-row Property::state() call in the Google column is inside the budget.
@@ -222,6 +229,10 @@ class ScreenTest extends WP_UnitTestCase {
 
 		$this->seed( $rows );
 		$this->point_first_page_at_real_objects();
+		if ( '' !== $google ) {
+			// After the first page is made, so the terms on it carry the reason too and the filter keeps them.
+			$wpdb->query( $wpdb->prepare( 'UPDATE ' . Lifecycle::table() . " SET google_reason = %s, google_verdict = 'neutral' WHERE object_type IN ('post', 'term')", $google ) );
+		}
 		list( $with, $html ) = $this->render_counting_queries();
 		$_GET                = $saved_get;
 
@@ -297,12 +308,14 @@ class ScreenTest extends WP_UnitTestCase {
 	/**
 	 * Sizes of the table.
 	 *
-	 * @return array<string, array{int}>
+	 * @return array<string, array{int, string}> Rows, and the Google filter ('' for none).
 	 */
 	public static function sizes(): array {
 		return array(
-			'5,000'  => array( 5000 ),
-			'20,000' => array( 20000 ),
+			'5,000'          => array( 5000, '' ),
+			'20,000'         => array( 20000, '' ),
+			'5,000 crawled'  => array( 5000, 'crawled' ),
+			'20,000 crawled' => array( 20000, 'crawled' ),
 		);
 	}
 
@@ -392,7 +405,7 @@ class ScreenTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'Excluded by noindex (0)', $html );
 	}
 
-	public function test_google_cell_shows_reason_cause_fix_and_disagreements(): void {
+	public function test_google_cell_shows_reason_cause_fix_and_the_noindex_disagreement(): void {
 		$this->connect( true );
 		$html = $this->google_cell( array( 'google_verdict' => 'neutral', 'google_reason' => 'noindex', 'google_coverage' => "Excluded by 'noindex' tag", 'google_last_crawl' => '2026-01-01 00:00:00' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
 		$this->assertStringContainsString( 'Excluded by noindex', $html );
