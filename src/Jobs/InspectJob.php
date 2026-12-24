@@ -13,6 +13,7 @@ use Performant\IndexingStatus\Google\Client;
 use Performant\IndexingStatus\Google\Property;
 use Performant\IndexingStatus\Google\Token;
 use Performant\IndexingStatus\Lifecycle;
+use Performant\IndexingStatus\Reasons;
 use Performant\IndexingStatus\Status;
 use WP_Error;
 
@@ -243,7 +244,7 @@ final class InspectJob {
 	}
 
 	/**
-	 * The columns for a 200. Every non-pass verdict is `other` until the Reasons issue (SPEC §15.1).
+	 * The columns for a 200. A non-pass verdict stores its reason key (SPEC F6).
 	 *
 	 * @param array<mixed> $body Decoded body.
 	 * @return array<string, mixed>
@@ -261,7 +262,7 @@ final class InspectJob {
 		$cover   = $text( 'coverageState' );
 		return array(
 			'google_verdict'        => $verdict,
-			'google_reason'         => 'pass' === $verdict ? null : 'other',
+			'google_reason'         => 'pass' === $verdict ? null : Reasons::key( $cover ),
 			'google_coverage'       => null === $cover ? null : mb_substr( $cover, 0, 255 ),
 			'google_last_crawl'     => false === $time ? null : gmdate( 'Y-m-d H:i:s', $time ),
 			'google_canonical'      => $text( 'googleCanonical' ),
