@@ -202,7 +202,13 @@
 			el.disabled = false;
 		} );
 		const showChoices = ( out ) => {
-			const pick = root.querySelector( '.perfindex-google-pick' );
+			// The first save renders no pick box (GoogleTab draws one only once a key is stored): make it here.
+			let pick = root.querySelector( '.perfindex-google-pick' );
+			if ( ! pick ) {
+				pick = document.createElement( 'div' );
+				pick.className = 'perfindex-google-pick';
+				root.appendChild( pick );
+			}
 			const form = document.createElement( 'div' );
 			const legend = document.createElement( 'p' );
 			legend.textContent = text.pick;

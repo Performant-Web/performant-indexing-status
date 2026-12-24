@@ -77,8 +77,7 @@ function perfindex_lab_google_token() {
 }
 
 /**
- * The sites list, built from the home URL. A home in a subdirectory is what makes `two-prefixes` two distinct entries,
- * so the tests that need it set one. Any unknown mode (and `none`) answers an empty object: no siteEntry.
+ * The sites list, built from the home URL. Any unknown mode (and `none`) answers an empty object: no siteEntry.
  */
 function perfindex_lab_google_sites() {
 	$mode = (string) get_option( 'perfindex_lab_google_sites', 'domain' );
@@ -113,11 +112,15 @@ function perfindex_lab_google_sites() {
 	$home   = home_url( '/' );
 	$scheme = (string) wp_parse_url( $home, PHP_URL_SCHEME );
 	$host   = (string) wp_parse_url( $home, PHP_URL_HOST );
-	$prefix = $scheme . '://' . $host . '/';
+	// The port stays: a prefix without it does not start the home (http://localhost:8888/), so the plugin would never see two.
+	$port   = wp_parse_url( $home, PHP_URL_PORT );
+	$prefix = $scheme . '://' . $host . ( $port ? ':' . $port : '' ) . '/';
 	$sites  = array(
 		'domain'       => array( 'sc-domain:' . $host ),
 		'prefix'       => array( $prefix ),
-		'two-prefixes' => array( $prefix, $home ),
+		// The home without its slash is a second prefix of a root home. It is not a real Search Console property (those end in
+		// a slash); a home in a subdirectory would be realistic, but the REST API then 404s on this site, so the owner's choice is not reachable.
+		'two-prefixes' => array( $prefix, rtrim( $home, '/' ) ),
 	);
 	if ( ! isset( $sites[ $mode ] ) ) {
 		return perfindex_lab_google_reply( 200, (object) array() );

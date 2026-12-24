@@ -53,4 +53,28 @@ test.describe( 'Google tab', () => {
 		await expect( page.locator( '.perfindex-google-steps' ) ).toBeVisible();
 		await expect( page.locator( '.perfindex-google-text' ) ).toBeVisible();
 	} );
+
+	test( 'two prefix properties: the owner is asked to choose, nothing is stored until one is picked', async ( { page } ) => {
+		testsCli( 'wp option delete perfindex_google_key perfindex_google_property; true' );
+		labGoogle( { sites: 'two-prefixes' } );
+		await page.goto( TAB );
+		await expect( page.locator( '.perfindex-google-steps li' ).first() ).toBeVisible();
+		// The lab's two entries for this root home, sorted: the origin, and the origin with its slash (fixtures/indexing-lab-google.php).
+		const origin = new URL( page.url() ).origin;
+		const choices = [ origin, `${ origin }/` ];
+
+		await page.locator( '.perfindex-google-text' ).fill( labGoogleKey() );
+		await page.getByRole( 'button', { name: 'Save key' } ).click();
+
+		const radios = page.locator( 'input[name="perfindex-property"]' );
+		await expect( radios ).toHaveCount( 2 );
+		await expect( radios.nth( 0 ) ).toHaveValue( choices[ 0 ] );
+		await expect( radios.nth( 1 ) ).toHaveValue( choices[ 1 ] );
+		expect( testsCli( 'wp option get perfindex_google_property >/dev/null 2>&1 && echo stored || echo none' ).trim() ).toBe( 'none' );
+
+		await radios.nth( 1 ).check();
+		await page.getByRole( 'button', { name: 'Use this property' } ).click();
+		await expect( page.locator( '.perfindex-google-connected' ) ).toContainText( `to ${ choices[ 1 ] }` );
+		expect( testsCli( 'wp option get perfindex_google_property' ).trim() ).toBe( choices[ 1 ] );
+	} );
 } );
