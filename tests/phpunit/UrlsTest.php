@@ -270,6 +270,9 @@ class UrlsTest extends WP_UnitTestCase {
 		$this->assertLessThanOrEqual( 5, $count );
 		$this->assertSame( 0, $this->http );
 		$this->assertSame( $cron, substr_count( (string) wp_json_encode( _get_cron_array() ), 'perfindex_' ) );
+		// The budget alone passes with the queue merges removed; this line is what fails without them.
+		$row = $this->rows( "object_type = 'post' AND object_id = $id" )[0];
+		$this->assertSame( 'queued', $row['indexnow_state'] );
 	}
 
 	/**
