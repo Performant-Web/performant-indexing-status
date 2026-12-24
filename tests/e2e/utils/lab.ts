@@ -38,8 +38,8 @@ export type RobotsMode = 'rules' | '404' | '403' | '500' | 'redirect-same' | 're
 export function lab( action: 'on' | 'off' ): void {
 	testsCli(
 		action === 'on'
-			? `mkdir -p wp-content/mu-plugins && cp ${ FIXTURES }/indexing-lab.php wp-content/mu-plugins/perfindex-lab.php && cp ${ FIXTURES }/indexing-lab-google.php wp-content/mu-plugins/perfindex-lab-google.php && { wp option delete perfindex_lab_robots perfindex_lab_robots_googlebot >/dev/null 2>&1; true; }`
-			: 'rm -f wp-content/mu-plugins/perfindex-lab.php wp-content/mu-plugins/perfindex-lab-google.php; wp option delete perfindex_lab_robots perfindex_lab_robots_googlebot perfindex_lab_indexnow perfindex_lab_indexnow_count perfindex_lab_indexnow_seen perfindex_lab_google_token perfindex_lab_google_token_count perfindex_lab_google_sites perfindex_lab_google_inspect perfindex_lab_google_inspect_count perfindex_lab_google_seen >/dev/null 2>&1; true'
+			? `mkdir -p wp-content/mu-plugins && cp ${ FIXTURES }/indexing-lab.php wp-content/mu-plugins/perfindex-lab.php && cp ${ FIXTURES }/indexing-lab-google.php wp-content/mu-plugins/perfindex-lab-google.php && rm -rf wp-content/mu-plugins/perfindex-lab-google && cp -r ${ FIXTURES }/google wp-content/mu-plugins/perfindex-lab-google && { wp option delete perfindex_lab_robots perfindex_lab_robots_googlebot >/dev/null 2>&1; true; }`
+			: 'rm -rf wp-content/mu-plugins/perfindex-lab.php wp-content/mu-plugins/perfindex-lab-google.php wp-content/mu-plugins/perfindex-lab-google; wp option delete perfindex_lab_robots perfindex_lab_robots_googlebot perfindex_lab_indexnow perfindex_lab_indexnow_count perfindex_lab_indexnow_seen perfindex_lab_google_token perfindex_lab_google_token_count perfindex_lab_google_sites perfindex_lab_google_inspect perfindex_lab_google_inspect_count perfindex_lab_google_seen >/dev/null 2>&1; true'
 	);
 }
 

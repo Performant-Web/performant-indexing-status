@@ -3,8 +3,8 @@
  * Test-only Google answers for the indexing lab (SPEC §12, §16). tests/e2e/utils/lab.ts copies this file into the
  * tests site's mu-plugins beside indexing-lab.php. tests/ never ships (.distignore).
  *
- * It answers the token endpoint, the sites list and index:inspect through `pre_http_request`, with the non-reason
- * answers only: the per-reason inspect answers wait for the recorded responses (#56). Every other host passes through.
+ * It answers the token endpoint, the sites list and index:inspect through `pre_http_request`, with `pass` and the errors by hand, and the
+ * recorded per-reason answers (tests/e2e/fixtures/google/, one inspect mode per file). Every other host passes through.
  * Each request is recorded in `perfindex_lab_google_seen`, the last 50, so a test can read what the plugin sent.
  *
  * @package Performant\IndexingStatus
@@ -162,6 +162,11 @@ function perfindex_lab_google_inspect( array $args ) {
 				),
 			)
 		);
+	}
+	// A mode named for a recorded answer (lab.ts copies the files beside this one): reply with that file, as recorded.
+	$recorded = __DIR__ . '/perfindex-lab-google/' . $mode . '.json';
+	if ( preg_match( '/^[a-z-]+$/', $mode ) && is_readable( $recorded ) ) {
+		return perfindex_lab_google_reply( 200, json_decode( (string) file_get_contents( $recorded ), true ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 	}
 	$body = json_decode( (string) ( $args['body'] ?? '' ), true );
 	$url  = is_array( $body ) ? (string) ( $body['inspectionUrl'] ?? '' ) : '';

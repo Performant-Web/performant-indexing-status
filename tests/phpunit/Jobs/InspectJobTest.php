@@ -240,6 +240,38 @@ class InspectJobTest extends WP_UnitTestCase {
 		$this->assertSame( array( 'Checked 1 pages with Google: 1 indexed, 0 not indexed, 0 not in the property' ), $this->summaries() );
 	}
 
+	/**
+	 * The recorded answers: each stores its key and Google's words.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public function recorded(): array {
+		return array(
+			'discovered'  => array( 'discovered' ),
+			'redirect'    => array( 'redirect' ),
+			'unknown-url' => array( 'unknown-url' ),
+		);
+	}
+
+	/**
+	 * A recorded answer gives its key.
+	 *
+	 * @dataProvider recorded
+	 * @param string $key Reason key, also the fixture's name.
+	 */
+	public function test_a_recorded_answer_stores_its_key_and_googles_words( string $key ): void {
+		$ids           = $this->rows( 0 );
+		$file          = dirname( __DIR__, 2 ) . '/e2e/fixtures/google/' . $key . '.json';
+		$body          = (string) file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		$words         = json_decode( $body, true )['inspectionResult']['indexStatusResult']['coverageState'];
+		$this->answers = array( array( 200, $body ) );
+		Checks::start_google();
+		$this->run_all();
+		$row = $this->row( $ids[0] );
+		$this->assertSame( $key, $row['google_reason'] );
+		$this->assertSame( $words, $row['google_coverage'] );
+	}
+
 	public function test_neutral_with_unknown_coverage_stores_other_verbatim(): void {
 		$ids           = $this->rows( 0 );
 		$this->answers = array( array( 200, '{"inspectionResult":{"indexStatusResult":{"verdict":"NEUTRAL","coverageState":"Some new words"}}}' ) );
