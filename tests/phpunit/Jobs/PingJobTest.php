@@ -190,10 +190,12 @@ class PingJobTest extends WP_UnitTestCase {
 			)
 		);
 		$flagged = $this->row( 2, array( 'recheck' => 1 ) );
+		$this->row( 3 );
 
-		$this->assertSame( 0, PingJob::batch() );
+		// The indexable row is sent, so the run really ran; the other two stay queued.
+		$this->assertSame( 1, PingJob::batch() );
 
-		$this->assertSame( array(), $this->posts );
+		$this->assertSame( array( array( home_url( '/p3/' ) ) ), $this->posts );
 		$this->assertSame( 'queued', Urls::find( $new )['indexnow_state'] );
 		$this->assertSame( 'queued', Urls::find( $flagged )['indexnow_state'] );
 	}
@@ -216,6 +218,10 @@ class PingJobTest extends WP_UnitTestCase {
 
 		$this->assertSame( 0, $queries );
 		$this->assertSame( array(), $this->posts );
+
+		// The same row is sent once IndexNow is back on, so the run above was not a no-op.
+		update_option( Key::SWITCH_OPTION, 1 );
+		$this->assertSame( 1, PingJob::batch() );
 	}
 
 	public function test_a_post_saved_five_times_is_sent_once_over_three_runs(): void {
@@ -299,6 +305,8 @@ class PingJobTest extends WP_UnitTestCase {
 		for ( $try = 1; $try <= 3; $try++ ) {
 			PingJob::batch();
 			$this->assertSame( 'waiting', Urls::find( $id )['indexnow_state'] );
+			// A failed send must not move the 10-minute hold, or the retry would wait for it.
+			$this->assertSame( '2026-01-01 00:00:00', Urls::find( $id )['indexnow_sent'] );
 			Urls::update( $id, array( 'indexnow_next_try' => gmdate( 'Y-m-d H:i:s', time() - 1 ) ) );
 		}
 		PingJob::batch();
@@ -327,19 +335,23 @@ class PingJobTest extends WP_UnitTestCase {
 
 	public function test_a_gone_row_never_sent_is_not_sent(): void {
 		$id = $this->row( 1, array( 'gone' => 1 ) );
+		$this->row( 2 );
 
-		$this->assertSame( 0, PingJob::batch() );
+		$this->assertSame( 1, PingJob::batch() );
 
-		$this->assertSame( array(), $this->posts );
+		$this->assertSame( array( array( home_url( '/p2/' ) ) ), $this->posts );
 		$this->assertSame( 'queued', Urls::find( $id )['indexnow_state'] );
 	}
 
 	public function test_nothing_included_makes_no_request(): void {
 		$this->row( 1, array( 'local_status' => 'noindex' ) );
+		$this->row( 2 );
 
 		PingJob::batch();
 		PingJob::batch();
 
-		$this->assertSame( array(), $this->posts );
+		// Only the indexable row makes a request; the second run has nothing to send.
+		$this->assertCount( 1, $this->posts );
+		$this->assertSame( array( home_url( '/p2/' ) ), $this->posts[0] );
 	}
 }
