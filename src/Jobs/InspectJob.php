@@ -119,7 +119,12 @@ final class InspectJob {
 	 * @return bool False when the run must stop.
 	 */
 	private static function inspect_row( array $row, string $site, array &$state ): bool {
-		$url    = (string) $row['url'];
+		$url = (string) $row['url'];
+		if ( ! Property::covers( $url, $site ) ) {
+			// Decided here, before any call: Google's 403 for an outside URL looks like lost access (#113).
+			self::store( $row, self::not_in_property(), $state );
+			return true;
+		}
 		$answer = self::ask( $url, $site );
 		if ( is_array( $answer ) && 401 === $answer['code'] ) {
 			Token::forget();
@@ -227,7 +232,7 @@ final class InspectJob {
 	}
 
 	/**
-	 * The columns for a 400.
+	 * The columns for a 400, and for a URL outside the property (decided on the site, no call).
 	 *
 	 * @return array<string, mixed>
 	 */

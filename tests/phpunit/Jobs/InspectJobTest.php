@@ -299,6 +299,71 @@ class InspectJobTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '3 not in the property', $this->summaries()[0] );
 	}
 
+	/**
+	 * Add one post row for a URL, with its own object id.
+	 *
+	 * @param string $url       Page URL.
+	 * @param int    $object_id Post id.
+	 * @return int Row id.
+	 */
+	private function post_row( string $url, int $object_id ): int {
+		return Urls::insert(
+			array(
+				'url'         => $url,
+				'object_type' => 'post',
+				'object_id'   => $object_id,
+				'modified'    => gmdate( 'Y-m-d H:i:s', 1700000000 + $object_id ),
+			)
+		);
+	}
+
+	/**
+	 * Inspected URLs, in the order sent.
+	 *
+	 * @return string[]
+	 */
+	private function inspected(): array {
+		return array_column( array_column( $this->requests, 'body' ), 'inspectionUrl' );
+	}
+
+	public function test_a_url_outside_a_domain_property_is_not_sent_and_the_run_continues(): void {
+		$home      = $this->rows( 0 )[0];
+		$shop      = $this->post_row( 'https://shop.example.org/a', 901 );
+		$other     = $this->post_row( 'https://example.net/a', 902 );
+		$lookalike = $this->post_row( 'https://notexample.org/a', 903 );
+		Checks::start_google();
+		$this->run_all();
+		$this->assertSame( array( 'https://example.org/', 'https://shop.example.org/a' ), $this->inspected() );
+		foreach ( array( $other, $lookalike ) as $id ) {
+			$this->assertSame( 'not-in-property', $this->row( $id )['google_reason'] );
+			$this->assertNull( $this->row( $id )['google_verdict'] );
+			$this->assertNotNull( $this->row( $id )['google_checked'] );
+		}
+		$this->assertSame( 'pass', $this->row( $home )['google_verdict'] );
+		$this->assertSame( 'pass', $this->row( $shop )['google_verdict'] );
+		$this->assertSame( array( 'Checked 4 pages with Google: 2 indexed, 0 not indexed, 2 not in the property' ), $this->summaries() );
+	}
+
+	public function test_a_url_outside_a_prefix_property_is_not_sent(): void {
+		update_option( Credentials::PROPERTY_OPTION, 'https://example.org/blog/', false );
+		$inside  = $this->post_row( 'https://example.org/blog/a', 911 );
+		$outside = $this->post_row( 'https://example.org/shop', 912 );
+		Checks::start_google();
+		$this->run_all();
+		$this->assertSame( array( 'https://example.org/blog/a' ), $this->inspected() );
+		$this->assertSame( 'pass', $this->row( $inside )['google_verdict'] );
+		$this->assertSame( 'not-in-property', $this->row( $outside )['google_reason'] );
+	}
+
+	public function test_a_403_for_a_url_inside_the_property_still_stops_the_run(): void {
+		$this->answers = array( array( 403, '{"error":{"message":"You do not own this site, or the inspected URL is not part of this property."}}' ) );
+		$inside        = $this->post_row( 'https://shop.example.org/a', 921 );
+		Checks::start_google();
+		$this->run_all();
+		$this->assertNotNull( Status::state()['google_denied'] );
+		$this->assertNull( $this->row( $inside )['google_checked'] );
+	}
+
 	public function test_401_then_200_requests_a_second_token_and_completes(): void {
 		$ids           = $this->rows( 1 );
 		$this->answers = array( array( 401, '{}' ), array( 200, self::pass() ), array( 200, self::pass() ) );

@@ -89,6 +89,7 @@ Yes. The IndexNow tab has a "Download log (CSV)" button next to the log: one lin
 * Google's reason for a page that isn't indexed is stored as a key, with a plain cause and fix and the two lines where Google and the local check disagree.
 * Pages tab: a Google result filter with counts, and the reason, its cause and fix, and any disagreement with the local check in the Google column.
 * Reasons tab: Google's reasons and the local statuses grouped with counts, each line linking to the Pages tab filtered to those pages.
+* Google check: a page outside the connected Search Console property is marked "not in the property" without a request, and no longer stops the whole check (Google answers 403 for it, which used to look like lost access).
 * FAQ: whether sending a page to IndexNow indexes it, using one IndexNow plugin, leaving a page out, and "Could not check". A test keeps forbidden promise wording and the Indexing API host out of the shipped code and readme.
 * Foot of the screen: a Keep data box, and Copy diagnostics (also in Site Health → Info) with counts, versions and log lines, never a URL or the Google key.
 * Network uninstall cleans every site, and `wp performant-indexing cleanup --network` does it ahead of time for large networks.
