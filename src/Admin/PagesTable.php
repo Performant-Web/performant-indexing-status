@@ -14,8 +14,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 use Performant\IndexingStatus\Core\Screen as Shell;
 use Performant\IndexingStatus\Google\Property;
 use Performant\IndexingStatus\IndexNow\Log;
-use Performant\IndexingStatus\Jobs\Checks;
 use Performant\IndexingStatus\IndexNow\Queue;
+use Performant\IndexingStatus\Jobs\Checks;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\LocalCheck\Analyzer;
 use Performant\IndexingStatus\Status;
