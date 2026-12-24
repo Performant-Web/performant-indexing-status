@@ -170,6 +170,25 @@ class ScreenTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A plain 200 is "Sent" with no verifying note (F4), and a waiting row with no detail reads "next try" without a
+	 * leading comma.
+	 */
+	public function test_indexnow_cell_for_a_200_sent_row_and_a_waiting_row_without_detail(): void {
+		update_option( Key::SWITCH_OPTION, '1' );
+		$this->seed( 2 );
+		global $wpdb;
+		$wpdb->query( 'UPDATE ' . Lifecycle::table() . " SET indexnow_state = 'sent', indexnow_code = 200, indexnow_sent = '2030-01-01 10:00:00' WHERE url LIKE '%/lab-1/'" );
+		$wpdb->query( 'UPDATE ' . Lifecycle::table() . " SET indexnow_state = 'waiting', indexnow_code = NULL, indexnow_detail = '', indexnow_next_try = '2030-01-01 10:00:00' WHERE url LIKE '%/lab-2/'" );
+		$format = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
+		$when   = (string) wp_date( $format, (int) strtotime( '2030-01-01 10:00:00 UTC' ) );
+		$html   = $this->html();
+		$this->assertStringContainsString( 'Sent ' . $when, $html );
+		$this->assertStringNotContainsString( 'verifying', $html );
+		$this->assertStringContainsString( 'next try ' . $when, $html );
+		$this->assertStringNotContainsString( ', next try', $html );
+	}
+
+	/**
 	 * One more row, named apart from the lab ones.
 	 */
 	private function seed_extra(): void {
@@ -179,29 +198,98 @@ class ScreenTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * The screen's own queries stay within SPEC §10's budget.
+	 * The screen's queries stay within SPEC §10's budget: every query Screen::render() makes, minus core's own
+	 * queries for the same screen with our table empty. The first page holds real posts and terms, so the title
+	 * lookups run (SPEC F8: "titles … within the query budget").
 	 *
 	 * @dataProvider sizes
 	 *
 	 * @param int $rows Rows to seed.
 	 */
 	public function test_query_budget( int $rows ): void {
-		$this->seed( $rows );
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
-		$count      = 0;
-		$mine       = Lifecycle::table();
-		$count_ours = static function ( $query ) use ( &$count, $mine ) {
-			if ( str_contains( $query, $mine ) || str_contains( $query, 'perfindex_' ) ) {
-				++$count;
-			}
+		$saved_get = $_GET; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- restored below.
+		// Oldest local check first, so the three terms seeded below land on page one (F1 ranks terms last).
+		$_GET = array(
+			'orderby' => 'checked',
+			'order'   => 'asc',
+		);
+
+		$this->delete_plugin_options();
+		list( $baseline ) = $this->render_counting_queries();
+
+		$this->seed( $rows );
+		$this->point_first_page_at_real_objects();
+		list( $with, $html ) = $this->render_counting_queries();
+		$_GET                = $saved_get;
+
+		$this->assertStringContainsString( 'Budget term', $html, 'the terms on page one were listed, so their titles were looked up' );
+		$this->assertLessThanOrEqual( 8, $with - $baseline, "Screen::render() made $with queries, the empty baseline $baseline" );
+	}
+
+	/**
+	 * Render the screen with a cold object cache, counting every query it makes.
+	 *
+	 * @return array{0: int, 1: string} The number of queries and the HTML.
+	 */
+	private function render_counting_queries(): array {
+		wp_cache_flush();
+		$count   = 0;
+		$counter = static function ( $query ) use ( &$count ) {
+			++$count;
 			return $query;
 		};
-		add_filter( 'query', $count_ours );
+		add_filter( 'query', $counter );
 		ob_start();
 		Screen::render();
-		ob_end_clean();
-		remove_filter( 'query', $count_ours );
-		$this->assertLessThanOrEqual( 8, $count );
+		$html = (string) ob_get_clean();
+		remove_filter( 'query', $counter );
+		return array( $count, $html );
+	}
+
+	/**
+	 * Remove the plugin's options, so the baseline has none of them.
+	 */
+	private function delete_plugin_options(): void {
+		foreach ( array( Status::STATE_OPTION, Status::KEEP_OPTION, Credentials::OPTION, Credentials::PROPERTY_OPTION, Key::SWITCH_OPTION, 'perfindex_job_' . InspectJob::NAME ) as $option ) {
+			delete_option( $option );
+		}
+	}
+
+	/**
+	 * Make the rows that sort first by check time real: 50 posts, of which the first three become terms.
+	 */
+	private function point_first_page_at_real_objects(): void {
+		global $wpdb;
+		$table    = Lifecycle::table();
+		$post_ids = self::factory()->post->create_many( 50 );
+		$term_ids = array();
+		for ( $i = 1; $i <= 3; $i++ ) {
+			$term_ids[] = self::factory()->term->create(
+				array(
+					'taxonomy' => 'category',
+					'name'     => 'Budget term ' . wp_generate_password( 8, false ) . " $i",
+				)
+			);
+		}
+		$wpdb->query( "UPDATE {$table} SET local_checked = modified" );
+		$ids = array_map( 'intval', $wpdb->get_col( "SELECT id FROM {$table} WHERE object_type = 'post' ORDER BY modified DESC, id DESC LIMIT 50" ) );
+		$wpdb->query( "UPDATE {$table} SET local_checked = '1999-01-01 00:00:00' WHERE id IN (" . implode( ',', $ids ) . ')' );
+		foreach ( $ids as $n => $id ) {
+			if ( $n < 3 ) {
+				$wpdb->update(
+					$table,
+					array(
+						'object_type'    => 'term',
+						'object_subtype' => 'category',
+						'object_id'      => $term_ids[ $n ],
+					),
+					array( 'id' => $id )
+				);
+			} else {
+				$wpdb->update( $table, array( 'object_id' => $post_ids[ $n ] ), array( 'id' => $id ) );
+			}
+		}
 	}
 
 	/**
