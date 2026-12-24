@@ -7,6 +7,7 @@
 
 namespace Performant\IndexingStatus;
 
+use Performant\IndexingStatus\Admin\PagesTable;
 use Performant\IndexingStatus\Core\Events;
 use Performant\IndexingStatus\Core\Jobs;
 use Performant\IndexingStatus\IndexNow\Log;
@@ -300,12 +301,8 @@ final class Cli {
 		if ( null !== $local ) {
 			$where[] = $wpdb->prepare( 'local_status = %s', $local );
 		}
-		if ( 'indexed' === $google ) {
-			$where[] = "google_verdict = 'pass'";
-		} elseif ( 'not-checked' === $google ) {
-			$where[] = 'google_checked IS NULL';
-		} elseif ( null !== $google ) {
-			$where[] = $wpdb->prepare( 'google_reason = %s', $google );
+		if ( null !== $google ) {
+			$where[] = PagesTable::google_where( $google );
 		}
 		$columns = 'url, object_type, object_subtype, local_status, local_detail, google_reason, google_last_crawl, indexnow_state, indexnow_sent';
 		$sql     = 'SELECT ' . $columns . ' FROM ' . esc_sql( Lifecycle::table() ) . ' WHERE ' . implode( ' AND ', $where ) . ' ' . Urls::RANK;
