@@ -191,4 +191,19 @@ class ChecksTest extends WP_UnitTestCase {
 		$this->assertNull( Checks::running() );
 		delete_option( Jobs::OPTION . 'inspect' );
 	}
+
+	/**
+	 * One inventory and local-check run ends the same on Action Scheduler (WOOCOMMERCE=on) and on plain
+	 * WP-Cron: the runner's results do not depend on what dispatches the batches (SPEC §12).
+	 */
+	public function test_a_run_gives_the_same_results_on_either_scheduler(): void {
+		$this->assertTrue( Checks::start_local() );
+		$this->run_until_idle();
+		global $wpdb;
+		$statuses = $wpdb->get_col( 'SELECT DISTINCT local_status FROM ' . Lifecycle::table() . ' WHERE gone = 0' );
+		$this->assertSame( array( 'indexable' ), $statuses );
+		$total = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Lifecycle::table() . ' WHERE gone = 0' );
+		$this->assertSame( array( "Checked $total pages: $total can be indexed, 0 can't, 0 could not be checked" ), self::summaries() );
+		$this->assertSame( 'green', Status::header()['colour'] );
+	}
 }
