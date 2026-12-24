@@ -70,6 +70,7 @@ class MultisiteTest extends WP_UnitTestCase {
 				$this->assertFalse( get_option( Key::OPTION ) );
 				$this->assertNull( Key::get() );
 				$this->assertNull( Key::location() );
+				// The 404 is a weak check: any site without that file answers 404. The null checks above carry the isolation claim.
 				$this->set_permalink_structure( '/%postname%/' );
 				$this->go_to( home_url( '/' . $key . '.txt' ) );
 				$this->assertTrue( is_404() );
@@ -226,7 +227,10 @@ class MultisiteTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Deleting site B leaves none of its tables, options or transients of ours; site A is untouched.
+	 * Deleting site B drops its tables and runs our own cleanup for its options and transients; site A is untouched.
+	 *
+	 * Core drops B's options table too, so "the option is gone" alone would pass without our cleanup.
+	 * The delete_option spy shows that Lifecycle::uninitialize_site() deleted each of our keys on B.
 	 */
 	public function test_deleting_a_site_leaves_none_of_ours_and_the_other_site_is_untouched() {
 		global $wpdb;
@@ -246,12 +250,22 @@ class MultisiteTest extends WP_UnitTestCase {
 				update_option( Key::SWITCH_OPTION, 1, false );
 				Key::ensure();
 				update_option( Credentials::OPTION, 'test-key', false );
+				update_option( 'perfindex_job_test', 'x', false );
 				set_transient( 'perfindex_robots', 'x', HOUR_IN_SECONDS );
 			}
 		);
 
+		$deleted = array();
+		$spy     = function ( $option ) use ( &$deleted ) {
+			$deleted[] = $option;
+		};
+		add_action( 'delete_option', $spy );
 		wp_delete_site( $b );
+		remove_action( 'delete_option', $spy );
 
+		foreach ( array( Key::SWITCH_OPTION, Key::OPTION, Credentials::OPTION, 'perfindex_job_test', '_transient_perfindex_robots' ) as $ours ) {
+			$this->assertContains( $ours, $deleted, "Our cleanup did not delete $ours on the deleted site." );
+		}
 		$this->assertNull( $this->table_on( $b, 'perfindex_urls' ) );
 		$this->assertNull( $this->table_on( $b, 'perfindex_log' ) );
 		$this->assertNull( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $wpdb->get_blog_prefix( $b ) . 'options' ) ) ) );
