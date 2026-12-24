@@ -50,13 +50,11 @@ final class GoogleTab {
 	private function render_steps(): void {
 		echo '<p>' . esc_html__( 'To read Google\'s view of your pages, the plugin signs in as a service account in your own Google Cloud project. Nothing is shared with us.', 'performant-indexing-status' ) . '</p>';
 		$steps = array(
-			__( 'Open console.cloud.google.com and pick or create a project (Select a project → New project).', 'performant-indexing-status' ),
-			__( 'Go to APIs & Services → Library, find "Google Search Console API" and press Enable.', 'performant-indexing-status' ),
-			__( 'Go to IAM & Admin → Service Accounts → Create service account, give it a name and press Done.', 'performant-indexing-status' ),
-			__( 'Open the new service account → Keys → Add key → Create new key → JSON → Create. A file downloads.', 'performant-indexing-status' ),
-			__( 'Copy the service account\'s email address (it ends in .iam.gserviceaccount.com).', 'performant-indexing-status' ),
-			__( 'Open search.google.com/search-console, choose your property, then Settings → Users and permissions → Add user.', 'performant-indexing-status' ),
-			__( 'Paste the email address, set the permission to Full and press Add.', 'performant-indexing-status' ),
+			__( 'Open console.cloud.google.com and create a project, or choose one.', 'performant-indexing-status' ),
+			__( 'Go to APIs & Services → Library, find "Google Search Console API", open it and press Enable.', 'performant-indexing-status' ),
+			__( 'Go to IAM & Admin → Service accounts and press Create service account. Enter a Service account name, press Create and continue, then Done. It needs no role.', 'performant-indexing-status' ),
+			__( 'Click the service account\'s email address, open the Keys tab, press Add key → Create new key, choose JSON and press Create. The file downloads once and can\'t be downloaded again. If Create new key is refused, your Google organization blocks service-account keys. That is the default for organizations created on or after 3 May 2024. An administrator can allow it for this project (the policy is iam.disableServiceAccountKeyCreation).', 'performant-indexing-status' ),
+			__( 'Open search.google.com/search-console and open your property, then Settings → Users and permissions → Add user. Only an owner sees that page. Enter the service account\'s email address and choose the permission Full.', 'performant-indexing-status' ),
 			__( 'Paste the contents of the downloaded file below, or choose the file, and press Save key.', 'performant-indexing-status' ),
 		);
 		echo '<ol class="perfindex-google-steps">';

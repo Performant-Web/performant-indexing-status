@@ -60,6 +60,16 @@ class GoogleTabTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'accept=".json,application/json"', $html );
 	}
 
+	public function test_steps_use_the_screen_names_and_permission_recorded_on_112(): void {
+		$text  = html_entity_decode( wp_strip_all_tags( $this->html() ), ENT_QUOTES );
+		$names = array( 'APIs & Services → Library', 'Google Search Console API', 'Enable', 'IAM & Admin → Service accounts', 'Create service account', 'Service account name', 'Create and continue', 'Keys', 'Add key → Create new key', 'JSON', 'Settings → Users and permissions → Add user', 'iam.disableServiceAccountKeyCreation' );
+		foreach ( $names as $name ) {
+			$this->assertStringContainsString( $name, $text );
+		}
+		$this->assertStringContainsString( 'choose the permission Full', $text );
+		$this->assertStringNotContainsString( 'Restricted', $text );
+	}
+
 	public function test_without_openssl_there_is_no_box_and_no_upload(): void {
 		Credentials::set_openssl_for_tests( false );
 		$html = $this->html();
