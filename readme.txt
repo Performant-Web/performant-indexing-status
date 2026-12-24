@@ -75,6 +75,7 @@ The plugin's request to the page failed: a timeout, a DNS, TLS or connection err
 
 = 0.1.0 =
 * In development.
+* Google check: a page outside the connected Search Console property is marked "not in the property" without a request, and no longer stops the whole check (Google answers 403 for it, which used to look like lost access).
 * FAQ: whether sending a page to IndexNow indexes it, using one IndexNow plugin, leaving a page out, and "Could not check". A test keeps forbidden promise wording and the Indexing API host out of the shipped code and readme.
 * Foot of the screen: a Keep data box, and Copy diagnostics (also in Site Health → Info) with counts, versions and log lines, never a URL or the Google key.
 * Network uninstall cleans every site, and `wp performant-indexing cleanup --network` does it ahead of time for large networks.

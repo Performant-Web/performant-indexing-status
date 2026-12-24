@@ -135,4 +135,24 @@ class PropertyTest extends WP_UnitTestCase {
 		Credentials::disconnect();
 		$this->assertSame( 'none', Property::state() );
 	}
+
+	/**
+	 * Decided on the site, before any call: a URL outside the property is never sent to Google (#113).
+	 */
+	public function test_covers_a_domain_property_by_host_and_subdomain(): void {
+		$this->assertTrue( Property::covers( 'https://example.com/a', 'sc-domain:example.com' ) );
+		$this->assertTrue( Property::covers( 'https://shop.example.com/a', 'sc-domain:example.com' ) );
+		$this->assertTrue( Property::covers( 'https://EXAMPLE.com/a', 'sc-domain:example.com' ) );
+		$this->assertFalse( Property::covers( 'https://example.org/a', 'sc-domain:example.com' ) );
+		$this->assertFalse( Property::covers( 'https://notexample.com/a', 'sc-domain:example.com' ) );
+	}
+
+	public function test_covers_a_prefix_property_by_scheme_host_and_path_start(): void {
+		$site = 'https://example.com/blog/';
+		$this->assertTrue( Property::covers( 'https://example.com/blog/a', $site ) );
+		$this->assertTrue( Property::covers( 'https://EXAMPLE.com/blog/a', $site ) );
+		$this->assertFalse( Property::covers( 'https://example.com/shop', $site ) );
+		$this->assertFalse( Property::covers( 'http://example.com/blog/a', $site ) );
+		$this->assertFalse( Property::covers( 'https://www.example.com/blog/a', $site ) );
+	}
 }

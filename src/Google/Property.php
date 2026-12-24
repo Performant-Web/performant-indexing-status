@@ -112,6 +112,33 @@ final class Property {
 	}
 
 	/**
+	 * Whether a URL is inside the property, decided here so no call is made for one outside (#113).
+	 * A domain property covers its host and subdomains; a URL-prefix property covers URLs that begin with it,
+	 * scheme and host compared in lower case. Google answers 403 for an outside URL, the same as for lost access,
+	 * so the job cannot tell them apart from the answer.
+	 *
+	 * @param string $url  Page URL.
+	 * @param string $site Property string.
+	 * @return bool
+	 */
+	public static function covers( string $url, string $site ): bool {
+		if ( 0 === strpos( $site, 'sc-domain:' ) ) {
+			$domain = strtolower( substr( $site, 10 ) );
+			$host   = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
+			return '' !== $domain && ( $host === $domain || substr( $host, -strlen( $domain ) - 1 ) === '.' . $domain );
+		}
+		$prefix = wp_parse_url( $site );
+		$page   = wp_parse_url( $url );
+		if ( ! is_array( $prefix ) || ! is_array( $page ) ) {
+			return false;
+		}
+		return strtolower( (string) ( $prefix['scheme'] ?? '' ) ) === strtolower( (string) ( $page['scheme'] ?? '' ) )
+			&& strtolower( (string) ( $prefix['host'] ?? '' ) ) === strtolower( (string) ( $page['host'] ?? '' ) )
+			&& ( $prefix['port'] ?? null ) === ( $page['port'] ?? null )
+			&& 0 === strpos( (string) ( $page['path'] ?? '/' ), (string) ( $prefix['path'] ?? '/' ) );
+	}
+
+	/**
 	 * The stored property.
 	 */
 	public static function get(): ?string {

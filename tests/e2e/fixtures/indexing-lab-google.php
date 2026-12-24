@@ -147,6 +147,8 @@ function perfindex_lab_google_inspect( array $args ) {
 		'400' => array( 400, 'INVALID_ARGUMENT', 'Request contains an invalid argument.' ),
 		'401' => array( 401, 'UNAUTHENTICATED', 'Request had invalid authentication credentials.' ),
 		'403' => array( 403, 'PERMISSION_DENIED', 'User does not have sufficient permission for this site.' ),
+		// Recorded 2026-12-24 (#56): what Google answers for a URL outside the property (#113).
+		'403-outside' => array( 403, 'PERMISSION_DENIED', 'You do not own this site, or the inspected URL is not part of this property.' ),
 		'429' => array( 429, 'RESOURCE_EXHAUSTED', 'Quota exceeded for quota metric.' ),
 		'500' => array( 500, 'INTERNAL', 'Internal error encountered.' ),
 	);
