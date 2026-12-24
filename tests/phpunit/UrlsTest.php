@@ -322,4 +322,18 @@ class UrlsTest extends WP_UnitTestCase {
 		$this->assertNull( Urls::find( $term ) );
 		$this->assertNull( Urls::find( $old ) );
 	}
+
+	/**
+	 * An `http` home URL is tracked as `http`: nothing upgrades the scheme (SPEC §12).
+	 */
+	public function test_an_http_home_url_is_tracked_as_http(): void {
+		update_option( 'home', 'http://example.org' );
+		update_option( 'siteurl', 'http://example.org' );
+		$id = $this->make( 'post', 'publish', '', 'plain-http' );
+		$this->assertSame( 'http://example.org/plain-http/', untrailingslashit( get_permalink( $id ) ) . '/' );
+		$rows = $this->rows( "object_type = 'post'" );
+		$this->assertCount( 1, $rows );
+		$this->assertStringStartsWith( 'http://example.org/', $rows[0]['url'] );
+		$this->assertSame( 0, $this->http );
+	}
 }

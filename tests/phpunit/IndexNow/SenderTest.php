@@ -242,4 +242,36 @@ class SenderTest extends WP_UnitTestCase {
 		$this->assertNull( $state['indexnow_403'] );
 		$this->assertSame( 200, $state['last_ping_code'] );
 	}
+
+	/**
+	 * A post URL with non-ASCII characters is stored and sent percent-encoded, as WordPress returns it (SPEC §12).
+	 */
+	public function test_a_non_ascii_url_is_sent_percent_encoded(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		$id  = self::factory()->post->create(
+			array(
+				'post_status' => 'publish',
+				'post_name'   => '日本語-ページ',
+			)
+		);
+		$url = get_permalink( $id );
+		$this->assertStringContainsString( '%', $url, 'WordPress percent-encodes the slug.' );
+		$this->assertDoesNotMatchRegularExpression( '/[^\x20-\x7e]/', $url );
+
+		global $wpdb;
+		$wpdb->query( 'DELETE FROM ' . Lifecycle::table() );
+		$wpdb->insert(
+			Lifecycle::table(),
+			array(
+				'url_hash'       => md5( $url ),
+				'url'            => $url,
+				'modified'       => '2026-01-01 00:00:00',
+				'indexnow_state' => 'queued',
+			)
+		);
+		$this->assertSame( $url, $this->fresh()[0]['url'] );
+		Sender::send( $this->fresh() );
+		$body = json_decode( $this->requests[0][1]['body'], true );
+		$this->assertSame( array( $url ), $body['urlList'] );
+	}
 }

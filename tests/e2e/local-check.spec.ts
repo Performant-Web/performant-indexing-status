@@ -47,4 +47,27 @@ test.describe( 'Local check on the Pages tab', () => {
 			expect( url ).toMatch( /\/lab-noindex-/ );
 		}
 	} );
+
+	// SPEC §12: Cancel during a run. The lab's pages are fetched one a second, so the run is slow enough to catch.
+	test( 'Cancel hides the progress, keeps finished rows, and a second Check now is refused', async ( { page } ) => {
+		await page.goto( SCREEN );
+		await page.getByRole( 'button', { name: 'Check now' } ).click();
+		await expect( page.locator( '.perfindex-progress' ) ).toBeVisible( { timeout: 60_000 } );
+		await expect( page.locator( '.perfindex-progress-text' ) ).toContainText( /Checked [1-9]/, { timeout: 120_000 } );
+
+		const refused = await page.evaluate( async () => {
+			try {
+				await ( window as any ).wp.apiFetch( { path: '/performant-indexing/v1/check', method: 'POST' } );
+				return 0;
+			} catch ( e: any ) {
+				return e?.data?.status ?? -1;
+			}
+		} );
+		expect( refused, 'a second Check now during the run is refused' ).toBe( 409 );
+
+		await page.getByRole( 'button', { name: 'Cancel' } ).click();
+		await expect( page.locator( '.perfindex-progress' ) ).toBeHidden();
+		await expect( page.getByRole( 'button', { name: 'Check now' } ) ).toBeVisible();
+		await expect( page.locator( 'tbody tr', { hasText: '/lab-ok/' } ).first() ).toContainText( 'Can be indexed' );
+	} );
 } );

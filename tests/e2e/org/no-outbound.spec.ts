@@ -1,6 +1,6 @@
 import { test, expect } from '@wordpress/e2e-test-utils-playwright';
 import { outboundLogger, outboundRequests, runDueCron } from '../utils/debug-log';
-import { mainFlow, setPluginStatus } from '../utils/main-flow';
+import { mainFlow, setPluginStatus, OUR_SCREEN } from '../utils/main-flow';
 
 // Org pain suite, no-outbound (QUALITY §3, SPEC §13 "No outside connections"): with
 // default settings, activating the plugin, the main flow (log in, edit a page, open our screen once there is one) and
@@ -9,6 +9,9 @@ import { mainFlow, setPluginStatus } from '../utils/main-flow';
 // pre_http_request with its call stack. On the front end, the browser asks no other host with the
 // plugin active than it does with the plugin inactive.
 const OURS = 'plugins/performant-indexing-status/';
+// SPEC §6.4: the only hosts we ever contact, besides the site itself.
+const ALLOWED_HOSTS = [ 'api.indexnow.org', 'oauth2.googleapis.com', 'searchconsole.googleapis.com', 'www.googleapis.com' ];
+const TABS = [ 'pages', 'reasons', 'indexnow', 'google' ];
 
 test.describe( 'Org pain suite: no outbound requests', () => {
 	test.describe.configure( { timeout: 300_000 } );
@@ -42,6 +45,24 @@ test.describe( 'Org pain suite: no outbound requests', () => {
 		console.table( requests.map( ( request ) => ( { url: request.url, loopback: request.loopback } ) ) );
 		const ours = requests.filter( ( request ) => ! request.loopback && request.callers.some( ( file ) => file.startsWith( OURS ) ) );
 		expect( ours, 'outbound requests made from our files (SPEC §13)' ).toEqual( [] );
+	} );
+
+	test( 'a visit to every tab with default settings sends nothing, and only the allowed hosts appear', async ( { page, requestUtils, baseURL } ) => {
+		await setPluginStatus( requestUtils, 'active' );
+		outboundRequests();
+		for ( const tab of TABS ) {
+			const response = await page.goto( `${ OUR_SCREEN }&tab=${ tab }` );
+			expect( response?.status(), `the ${ tab } tab loads` ).toBe( 200 );
+		}
+		const requests = outboundRequests();
+		const ours = requests.filter( ( request ) => request.callers.some( ( file ) => file.startsWith( OURS ) ) );
+		expect( ours.filter( ( request ) => ! request.loopback ), 'outbound requests from our files while visiting the tabs' ).toEqual( [] );
+
+		const site = new URL( baseURL ?? 'http://localhost' ).host;
+		const hosts = new Set( ours.map( ( request ) => new URL( request.url ).host ) );
+		for ( const host of hosts ) {
+			expect( [ site, ...ALLOWED_HOSTS ], 'a host we contact' ).toContain( host );
+		}
 	} );
 
 	test( 'front-end pages ask no other host than they do without us', async ( { browser, requestUtils, baseURL } ) => {
