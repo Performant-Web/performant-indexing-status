@@ -179,4 +179,16 @@ class FetcherTest extends WP_UnitTestCase {
 		$fetcher->fetch( $url );
 		$this->assertGreaterThanOrEqual( 0.4, microtime( true ) - $start );
 	}
+
+	/**
+	 * An `http` home URL is fetched as `http`: nothing upgrades the scheme (SPEC §12).
+	 */
+	public function test_an_http_home_url_is_fetched_as_http(): void {
+		update_option( 'home', 'http://example.org' );
+		update_option( 'siteurl', 'http://example.org' );
+		$url = home_url( '/page/' );
+		( new Fetcher( 0 ) )->fetch( $url );
+		$this->assertCount( 1, $this->calls );
+		$this->assertStringStartsWith( 'http://example.org/', $this->calls[0][0] );
+	}
 }

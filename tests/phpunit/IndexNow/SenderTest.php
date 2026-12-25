@@ -274,4 +274,20 @@ class SenderTest extends WP_UnitTestCase {
 		$body = json_decode( $this->requests[0][1]['body'], true );
 		$this->assertSame( array( $url ), $body['urlList'] );
 	}
+
+	/**
+	 * An `http` home URL is sent as `http`: the host is the bare host and the URL and key location keep the scheme (SPEC §12).
+	 */
+	public function test_an_http_home_url_is_sent_as_http(): void {
+		update_option( 'home', 'http://example.org' );
+		update_option( 'siteurl', 'http://example.org' );
+		$result = Sender::send( $this->rows( 1 ) );
+		$this->assertSame( 'sent', $result['outcome'] );
+		$this->assertCount( 1, $this->requests );
+		$body = json_decode( $this->requests[0][1]['body'], true );
+		$this->assertSame( 'example.org', $body['host'] );
+		$this->assertCount( 1, $body['urlList'] );
+		$this->assertStringStartsWith( 'http://', $body['urlList'][0] );
+		$this->assertStringStartsWith( 'http://', $body['keyLocation'] );
+	}
 }
