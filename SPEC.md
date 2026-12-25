@@ -73,6 +73,8 @@ From 38 one- and two-star reviews of the category's top plugins, keyword-tagged,
 | *CrawlWP SEO:* direct Bing and Yandex submission APIs | not doing: both engines take IndexNow, and each API needs its own account | — |
 | *CrawlWP SEO:* one-click link to Google's URL Inspection tool | v0.1: "Open in Search Console" on each checked row | F6 |
 | *CrawlWP SEO (paid):* Google index status per page | v0.1, free, for the 200 most recently changed URLs per check and any single URL | F6 |
+| Exclude URL paths with wildcard patterns, from the screen (the row above says "later") | **v0.2**: a box of path patterns with `*` and `$`, on the screen | F9 |
+| Download recent submissions, as a button on the screen (the row above says "later") | **v0.2**: "Download log (CSV)" on the IndexNow tab | F10 |
 
 ## 5. Search keywords
 
@@ -116,6 +118,16 @@ The plugin does the whole job for one site by hand: every page's local status, I
 - **Requesting indexing in Google:** Google offers no API for ordinary pages (Must never 2). The row links to Search Console, where the owner can press Request indexing.
 - **Wildcard exclusion patterns on the screen:** a filter covers it in v0.1 (parity table).
 - **Checking URLs that aren't posts or terms** (archives by date or author, search pages): later; v0.1 covers the home page, published posts of public post types, and public taxonomy term archives.
+
+**v0.2 scope** (from the **later** lines above; everything in it is free, needs no outside connection and stores no personal data):
+
+| Capability | In v0.2 |
+| --- | --- |
+| Pages left out by path patterns, set on the screen (F9) | one box, up to 100 patterns, applied by the inventory and by the hooks |
+| The IndexNow log as a file (F10) | CSV download, one line per URL sent |
+| Date archives (F11) | monthly archives of posts, checked like any tracked URL |
+
+**Not doing in v0.2, and why:** *Author archives*: the address carries a user's name, which would be new personal data in our table. *Search result pages*: the address depends on what a visitor typed, so there is no bounded list (Must never 6). *Yearly and daily date archives* and *post type archives*: not asked for; see §15.5.
 
 ## 8. User flows and acceptance criteria
 
@@ -303,6 +315,53 @@ WP-CLI (a person at the shell counts as the owner for Must never 4):
 - [ ] Given `wp performant-indexing list --local=noindex --format=csv`, then the output is valid CSV with the eight columns and exactly the `noindex` rows.
 - [ ] Given a running check, when Cancel is pressed, then the job stops within one batch and finished rows keep their results; a second Check now meanwhile answers 409.
 
+## 8b. v0.2 flows and acceptance criteria
+
+v0.2 continues §8: same capability (`manage_options`, filter `perfindex_capability`), same words, same Must never rules. **Build order for v0.2** is in ROADMAP.md. v0.2 is done when every box below is ticked; nothing in v0.1's boxes changes.
+
+**F9 Leave pages out by pattern.** Code: `SkipPatterns` (parse, validate, match), used by `Urls` and `Jobs\InventoryJob` at the point where `perfindex_skip_url` is already asked. The screen's foot (every tab, above "Keep data when the plugin is deleted") has a closed section "Pages to leave out" with one text box. One pattern a line; a line that starts with `#` is a note; blank lines are ignored. A pattern is matched against the URL's path below the home path, starting with `/` and without the query string, case-sensitively. `*` matches any run of characters (slashes included) and `$` at the end anchors the end; any other character matches itself, and a pattern without `$` also matches everything below it (the same reading as robots.txt, F2). At most 100 patterns of 200 characters each. A URL is not tracked when a pattern matches **or** `perfindex_skip_url` returns true (the filter still works and is asked second).
+
+*Saving* (`POST /settings` with `skip_patterns`, stored in the option `perfindex_skip_patterns`, autoload off): each line is checked before anything is stored. A line that doesn't start with `/` is refused with its number ("Line 3 must start with /"); so is a line over the limits, a 101st pattern, and any pattern that matches the home page's own path (`/`, `/*`, `/$` are examples), because that would leave nothing to track ("This pattern would leave out the home page"). One refused line stores nothing. The save makes no request and does no other work; the screen says "Saved. The next Check now applies this."
+
+*Applying.* Hooks (F1) add no row for a matching URL. The inventory (F1) treats a row that now matches as not public: it is deleted at once, **without** a removal ping, because leaving a page out is not removing it (Must never 3's one exception is for deleted and unpublished URLs only). Rows are added back by the inventory when a pattern is removed. A row that was queued or waiting for IndexNow and is deleted leaves its log entries as they are. The Pages tab says how many rows are left out by patterns ("12 pages are left out by your patterns"; nothing is shown when 0) and the count is kept in `perfindex_state`.
+
+States. Empty: the box is empty and shows two examples as its placeholder (`/cart/` and `/tag/*/feed/$`). Error: the refusal line above, next to the box, nothing stored. Permission: a user without the capability gets 403 from the route and sees no screen.
+
+- [ ] Given the patterns `/cart/` and `/tag/*/feed/$`, when Check now finishes, then no row exists for `/cart/`, `/cart/checkout/` or `/tag/news/feed/`, and a row for `/tag/news/` exists.
+- [ ] Given a published post whose path matches a pattern, when it is saved, then no row is added and no request is made.
+- [ ] Given a tracked row that was sent to IndexNow and a new pattern that matches it, when Check now runs, then the row is deleted and no POST contains its URL.
+- [ ] Given the pattern is removed and Check now runs, then the row is added back with local status `new`.
+- [ ] Given `/*` or `/`, or a line `cart`, or a 101st pattern, then the save is refused with the line named and the stored patterns are unchanged.
+- [ ] Given `perfindex_skip_url` returns true for a URL no pattern matches, then it is still not tracked.
+- [ ] Given a subscriber, then `POST /settings` with `skip_patterns` answers 403.
+
+**F10 Download the IndexNow log.** Code: `IndexNow\LogExport`, using `IndexNow\Log` (F5). A button "Download log (CSV)" on the IndexNow tab, next to the log. It is a link to an `admin-post.php` action with a nonce, for a user with the capability, and returns `performant-indexing-log-<site host>-<date>.csv`. One line per URL of each ping entry, newest first, with the header `time_utc,code,result,milliseconds,url,detail` (`detail` is the text and fix of the F4 table for a failed entry). It reads the entries 100 at a time and writes as it reads, so memory stays flat at the cap of 1,000 entries (Must never 6). A cell that starts with `=`, `+`, `-` or `@` gets a leading apostrophe. The file holds public URLs and response codes only; no key, no Google data.
+
+States. Empty: with no ping entries the button is disabled and the F5 empty state is shown. Error: a missing or wrong nonce answers 403 and writes nothing; a database error ends the download with a notice on the IndexNow tab ("The log could not be read: <error>"). Permission: subscriber and logged-out requests answer 403. Out of scope: Google and check-summary entries; downloading rows (WP-CLI `list --format=csv` does that).
+
+- [ ] Given 3 ping entries of 2, 1 and 100 URLs, then the file has the header and 103 lines, newest entry first.
+- [ ] Given a failed entry (403), then each of its lines has code 403 and the key-file text and fix in `detail`.
+- [ ] Given 1,000 entries of 100 URLs, then the request finishes within the limits of §10b and its peak memory does not grow with the number of entries.
+- [ ] Given a detail text that starts with `=`, then its cell starts with `'=`.
+- [ ] Given no entries, then the button is disabled and no request to `admin-post.php` is possible from the screen; a direct request answers a file with the header only.
+- [ ] Given a subscriber, a logged-out request, or a missing nonce, then the answer is 403.
+
+**F11 Date archives.** Code: `Urls` (a third kind of row, added only by the inventory like terms), `Jobs\InventoryJob`. The table gets rows of `object_type` `archive` for each monthly archive of posts of type `post` that has at least one published post, with `object_subtype` `month` and `object_id` year × 100 + month (December 2026 is 202612); the URL is `get_month_link()`. No schema change: the column already holds 7 characters. `modified` is the newest `post_modified_gmt` among that month's posts, read by the inventory. The rank (F1) puts archive rows after term rows, newest `modified` first, ties on `id` highest first. They count against the cap and are trimmed first when the table is over it (the lowest rank goes first, as for every row).
+
+Hooks do not add or remove these rows; the inventory does, at every Check now: a month that gains its first post is added, a month that loses its last post is marked gone and deleted at once (never sent to IndexNow on its own, see below), and a changed permalink structure replaces the URLs, as for terms. F9 patterns and `perfindex_skip_url` apply. A filter `perfindex_date_archives` (bool, default true) turns them off for a site that has no use for them.
+
+They are checked like any row (F2, one request a second, the same status table; an archive that the SEO plugin sets to noindex is `noindex`). They are **never queued for IndexNow by a save**: only the owner's row action, bulk action or WP-CLI `ping` queues one, and then Must never 3 applies in full (sent only when the latest local check says "Can be indexed"). Google status (F6) works on them like on any row; the "200 most recently changed" rule uses the rank as it stands, so archive rows come into the 200 only when there are fewer than 200 posts and terms. The Pages tab's type filter lists "Month archive"; the WP-CLI `type` column reads `month`; the diagnostics counts by local status include them.
+
+States. Empty: a site with no published post has no archive rows (the home row alone, F8's empty state). Error: as any local check (`failed` with its fix). Permission: as F8.
+
+- [ ] Given posts published in 3 different months, when the inventory finishes, then 3 `archive` rows exist with the month links, none for a month without a post, and none for pages.
+- [ ] Given the last post of a month is trashed, then the next inventory deletes that month's row, and no POST is made for it.
+- [ ] Given a post is published, then its month's row is not added by the save (no extra query of ours beyond §10's five, no HTTP), and appears at the next Check now.
+- [ ] Given IndexNow is on and a month row that is `indexable`, then a save of a post in that month does not queue the row; the row action does, and the next drain sends it.
+- [ ] Given a month archive whose local status is `noindex`, then the row action "Send to IndexNow" ends in "Not sent: Noindex".
+- [ ] Given `perfindex_date_archives` returns false, then the next inventory deletes the archive rows and adds none.
+- [ ] Given the cap is reached, then archive rows are the first to be trimmed.
+
 ## 9. Design
 
 - **Components** (19, one job each; CORE excluded): `Urls` (the rows and the hooks that keep them), `LocalCheck\Fetcher` (the site's request to itself), `LocalCheck\Analyzer` (headers and HTML to a local status), `RobotsTxt` (parse and match), `IndexNow\Key`, `IndexNow\Queue`, `IndexNow\Sender`, `IndexNow\Log`, `Google\Credentials` (validate, store, mask), `Google\Token` (sign, cache), `Google\Client` (the two API calls), `Google\Property` (match the site), `Reasons` (key, cause, fix, guide link), `Jobs` (the four job definitions on CORE C5: `InventoryJob`, `LocalCheckJob`, `PingJob`, `InspectJob`, and the drain), `Admin\Screen` (the four tabs and their actions), `Rest` (the routes), `Status` (the status header, Site Health info, the diagnostics block's content), `Cli`, `Lifecycle` (activation, migrations, per-site tables, uninstall, the privacy-policy text).
@@ -394,6 +453,29 @@ Indexes: (`local_status`), (`google_reason`), (`object_type`, `object_id`), (`ob
 | `src/Cli.php` | F8 | shell user |
 | `src/Lifecycle.php` | §14 | administrator, network administrator |
 
+## 9b. v0.2 design
+
+- **New components** (3, added to §9's list; each one job): `SkipPatterns` (parse, validate and match the patterns of F9), `IndexNow\LogExport` (the CSV download of F10), and the date-archive source of F11, which is `Urls\DateArchives` (reads the months that have posts for the inventory; `Urls` itself stays the table's one writer). The count in §9 ("19") is v0.1's; v0.2 has 22. `src/Admin/Screen.php` and `src/Rest.php` gain the box and the button; no other component changes.
+- **Stored data** (added to the §9 table; same columns):
+
+| Setting / stored data | Where stored | Default | Removed on uninstall? |
+| --- | --- | --- | --- |
+| Patterns of F9 | option `perfindex_skip_patterns` (autoload off) | empty | yes (§14 already removes every option of ours; its list gains this name) |
+| Rows left out by patterns, the last count | inside `perfindex_state` | 0 | yes |
+
+  The autoloaded options are unchanged, so the 100-byte budget of §10 is unaffected.
+- **REST.** `POST /settings` accepts `skip_patterns` (a string; 400 with the line number on refusal). No new route: F10 is an `admin-post.php` action (`perfindex_download_log`) with a nonce and the capability, not a REST route, so that the browser saves a file.
+- **Hooks for developers.** Filter `perfindex_date_archives` (F11). `perfindex_skip_url` is unchanged and still asked.
+- **Component → flows map (v0.2).**
+
+| Component (path) | Flows | Roles |
+| --- | --- | --- |
+| `src/SkipPatterns.php` | F9, F1 | administrator |
+| `src/IndexNow/LogExport.php` | F10 | administrator (others refused) |
+| `src/Urls/DateArchives.php` | F11, F1 | administrator |
+
+- **Privacy and outside connections.** v0.2 adds none. No new host, no new request: patterns and the download are local, and date archives are the site's own public URLs, checked with the same request to itself (§13). The exported file holds public URLs and response codes. No personal data is stored: author archives are left out for that reason. No new Composer or npm dependency. Free and Pro: everything in v0.2 is free; nothing moves.
+
 ## 10. Performance budget
 
 | Context | Budget | How measured |
@@ -409,6 +491,17 @@ Indexes: (`local_status`), (`google_reason`), (`object_type`, `object_id`), (`ob
 | Our screen, 5,000 rows | 8 queries of ours or fewer; under 300 ms server time (nightly) | product fixture `tests/fixtures/urls`, which seeds table rows directly |
 | Our screen, 20,000 rows (the cap) | 8 queries of ours or fewer; under 600 ms (nightly) | the same fixture at 20,000 rows |
 | Autoloaded options | the three autoloaded values together under 100 bytes, counted as value lengths | autoload test (STANDARDS §4.3) |
+
+## 10b. v0.2 performance budget
+
+| Context | Budget | How measured |
+| --- | --- | --- |
+| Front-end page (active vs inactive) | unchanged: +0 queries, nothing of ours in the page. The patterns are read only in saves, the inventory and the drain, never on a front-end page load | the org pain suite's front-end check |
+| Saving a post (patterns set) | still at most 5 extra queries of ours; the patterns come from `perfindex_skip_patterns`, which is read once per request, only when a post of a tracked type is saved, and is not autoloaded | a test on the save request |
+| Pattern matching | 100 patterns against 20,000 URLs inside one inventory batch of 500 rows and 20 seconds | job runner test |
+| Inventory with date archives | the month list is one grouped query per inventory run, then the usual batches of 500 rows or 20 seconds | job runner test |
+| Log download | entries read 100 at a time; peak memory flat; 1,000 entries of 100 URLs inside 10 seconds | PHPUnit with a large fixture |
+| Our screen, 5,000 and 20,000 rows | unchanged: 8 queries of ours or fewer (the count of left-out rows is in `perfindex_state`, not counted by a query) | the same fixtures |
 
 ## 11. Compatibility
 
@@ -443,6 +536,17 @@ Indexes: (`local_status`), (`google_reason`), (`object_type`, `object_id`), (`ob
 
 Edge cases to test, each with its expected result: a site in a subdirectory (the key file is served under the home path and sent as `keyLocation`); a home URL on `www` with a non-`www` prefix property (no match, F7); an `http` home URL (tracked and checked as `http`); a URL with non-ASCII characters (stored and sent percent-encoded as WordPress returns it); a post whose slug changes (on save the old row is gone and gets a removal ping; a new row is added); a changed permalink structure (the same, at the next Check now); a 4 MB page (the fetch stops at 512 KB and the check uses what it read); robots.txt answering 404 or 403 (everything allowed) and robots.txt answering 500 (every row `failed`, nothing pinged); two robots meta tags (noindex in either counts); `NOINDEX` in upper case (counts); the job runner on Action Scheduler and on plain WP-Cron (the same results).
 
+**v0.2 tests.** The lab gains: URL paths for the F9 examples, a site with posts in several months, and a pre-seeded log of ping entries (including a failed one and one with a detail that starts with `=`).
+
+| Flow # | Test (type, file) | Passes when |
+| --- | --- | --- |
+| F9 | PHPUnit `SkipPatternsTest`, `UrlsTest`; Playwright `skip-patterns.spec` | the F9 criteria: matching with `*` and `$` and the prefix reading, the refusals with the line number, the home page guard, deletion without a ping, the filter still honoured, 403 for a subscriber |
+| F10 | PHPUnit `IndexNow/LogExportTest`; Playwright `log-download.spec` | the F10 criteria: the header, one line per URL, newest first, the formula guard, the empty and 403 cases, flat memory at 1,000 entries |
+| F11 | PHPUnit `Urls/DateArchivesTest`, `IndexNow/QueueTest` (archives never queued by a save; manual send obeys Must never 3); Playwright `date-archives.spec` | the F11 criteria: the rows by month, removal when a month empties, the filter, the cap trim |
+| Must never 3, 4 | the v0.1 suites, re-run | no POST contains a left-out URL or a `noindex` archive; no new host appears in the outbound-request logger |
+| §14 | upgrade and uninstall suites | `perfindex_skip_patterns` is gone after uninstall; an upgrade from v0.1 to v0.2 keeps every row and adds the archive rows only at the next Check now |
+| §10b | job runner test, front-end query budget, autoload test | the budgets above hold |
+
 ## 13. Privacy, security and outside connections
 
 - **External requests**, each started by the owner (STANDARDS N4) and listed in the readme's "External services" section with what is sent:
@@ -467,6 +571,7 @@ Edge cases to test, each with its expected result: a site in a subdirectory (the
 2. **The least Search Console permission that allows URL inspection for a service account** (Restricted or Full). *Settled 2026-12-24 (#112): the steps say **Full**. Google's table gives URL Inspection to Full users and marks it "Fetch only" for Restricted users, and doesn't mention service accounts or the API. Restricted may be enough, but nobody has tried it, so the text never says Full is the least.* An Owner can add the user.
 3. **Which engines IndexNow reaches today.** The plugin's copy says "IndexNow's participating search engines" without a list, so it stays true. *Checked for the readme only.*
 4. **The guide addresses for `Reasons::GUIDES`.** Until a guide exists its key shows no link.
+5. **Yearly and daily date archives, and post type archives (v0.2).** F11 covers monthly archives of posts only. A site may want the others; each adds rows without adding a request. Decided for v0.2: not included; add from support requests.
 
 ## 16. Sources
 
