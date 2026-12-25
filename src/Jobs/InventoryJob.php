@@ -11,13 +11,14 @@ use Performant\IndexingStatus\Core\Jobs;
 use Performant\IndexingStatus\SkipPatterns;
 use Performant\IndexingStatus\Status;
 use Performant\IndexingStatus\Urls;
+use Performant\IndexingStatus\Urls\DateArchives;
 use WP_Post;
 use WP_Term;
 
 // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- the posts table read by keyset; nothing to cache.
 
 /**
- * Phases: home, posts (newest first), terms, sweep, finish. At most 500 items a batch, or 20 seconds (SPEC §10).
+ * Phases: home, posts (newest first), terms, archives, sweep, finish. At most 500 items a batch, or 20 seconds (SPEC §10).
  */
 final class InventoryJob {
 
@@ -37,9 +38,13 @@ final class InventoryJob {
 			'total'  => 0,
 			'done'   => 0,
 			'left'   => 0,
+			'live'   => array(),
 		);
+		if ( ! isset( $state['months'] ) ) {
+			$state['months'] = DateArchives::enabled() ? DateArchives::months() : array();
+		}
 		if ( ! isset( $state['expected'] ) ) {
-			$state['expected'] = self::expected();
+			$state['expected'] = self::expected() + count( $state['months'] );
 		}
 		/**
 		 * The items this batch may still handle; the steps lower it by reference.
@@ -60,10 +65,11 @@ final class InventoryJob {
 			$step = 'step_' . $state['phase'];
 			if ( self::$step( $state, $left ) ) {
 				$state['phase']  = array(
-					'home'  => 'posts',
-					'posts' => 'terms',
-					'terms' => 'sweep',
-					'sweep' => 'finish',
+					'home'     => 'posts',
+					'posts'    => 'terms',
+					'terms'    => 'archives',
+					'archives' => 'sweep',
+					'sweep'    => 'finish',
 				)[ $state['phase'] ];
 				$state['cursor'] = array();
 			}
@@ -206,6 +212,33 @@ final class InventoryJob {
 	}
 
 	/**
+	 * Month archives of posts, newest first; the list was read once when the job began.
+	 *
+	 * @param array<string, mixed> $state The state.
+	 * @param int                  $left  Items left in this batch.
+	 */
+	private static function step_archives( array &$state, int &$left ): bool {
+		$offset = (int) ( $state['cursor']['offset'] ?? 0 );
+		$slice  = array_slice( $state['months'], $offset, $left );
+		foreach ( $slice as $month ) {
+			if ( Jobs::time_left( self::NAME ) <= 0 ) {
+				return false;
+			}
+			$state['cursor']['offset'] = ++$offset;
+			--$left;
+			++$state['done'];
+			if ( SkipPatterns::matches( $month['url'] ) ) {
+				++$state['left'];
+			} elseif ( ! Urls::left_out( $month['url'] ) ) {
+				++$state['total'];
+				$state['live'][ $month['id'] ] = true;
+				Urls::track_archive( $month, $state['total'] <= Urls::max() );
+			}
+		}
+		return $offset >= count( $state['months'] );
+	}
+
+	/**
 	 * Rows not gone, by id: mark gone what no longer is public, follow permalink changes.
 	 *
 	 * @param array<string, mixed> $state The state.
@@ -226,6 +259,8 @@ final class InventoryJob {
 				self::sweep_post( $row );
 			} elseif ( 'term' === $row['object_type'] ) {
 				self::sweep_term( $row );
+			} elseif ( 'archive' === $row['object_type'] && empty( $state['live'][ (int) $row['object_id'] ] ) ) {
+				Urls::delete( (int) $row['id'] ); // Never a removal ping for a month (SPEC F11).
 			}
 		}
 		return count( $rows ) < $limit;

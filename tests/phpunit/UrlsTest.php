@@ -403,4 +403,27 @@ class UrlsTest extends WP_UnitTestCase {
 		$this->assertLessThanOrEqual( 5, $count );
 		$this->patterns( '' );
 	}
+
+	/**
+	 * F11: with the cap reached, archive rows go before terms; Google's list puts them after terms.
+	 */
+	public function test_archives_rank_after_terms(): void {
+		add_filter( 'perfindex_max_urls', static fn() => 2 );
+		$post    = Urls::insert( array( 'url' => 'https://e.test/p/', 'object_type' => 'post', 'modified' => '2020-01-01 00:00:00' ) ); // phpcs:ignore
+		$term    = Urls::insert( array( 'url' => 'https://e.test/t/', 'object_type' => 'term', 'modified' => '2020-01-01 00:00:00' ) ); // phpcs:ignore
+		$archive = Urls::insert( array( 'url' => 'https://e.test/2026/12/', 'object_type' => 'archive', 'object_subtype' => 'month', 'object_id' => 202612, 'modified' => '2026-12-01 00:00:00' ) ); // phpcs:ignore
+		$this->assertSame( array( $post, $term, $archive ), Urls::ranked_ids( 10 ) );
+		$this->assertSame( 1, Urls::trim_to_cap() );
+		$this->assertNull( Urls::find( $archive ) );
+		$this->assertNotNull( Urls::find( $term ) );
+	}
+
+	/**
+	 * F11: a save adds no archive row and no request.
+	 */
+	public function test_publish_adds_no_archive_row(): void {
+		$this->make();
+		$this->assertSame( array(), $this->rows( "object_type = 'archive'" ) );
+		$this->assertSame( 0, $this->http );
+	}
 }

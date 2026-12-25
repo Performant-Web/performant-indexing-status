@@ -67,6 +67,10 @@ Developers can also use the `perfindex_skip_url` filter. A page for which it ret
 `	return $skip || false !== strpos( $url, '/thank-you/' );`
 `}, 10, 2 );`
 
+= What pages are checked? =
+
+Your home page, published posts and pages, category and tag pages that have posts, and the monthly archives of your posts. To stop tracking the monthly archives, return false from the `perfindex_date_archives` filter: `add_filter( 'perfindex_date_archives', '__return_false' );`
+
 = Why does a page say "Could not check"? =
 
 The plugin's request to the page failed: a timeout, a DNS, TLS or connection error, a 401 or 407 answer, or a robots.txt that answered with a 5xx error. The screen gives the error. For a 401 it says "the host asks for a password before WordPress loads". Often the host blocks requests from the site to itself: see Site Health → Status → loopback requests.
@@ -80,6 +84,7 @@ Yes. The IndexNow tab has a "Download log (CSV)" button next to the log: one lin
 = 0.1.0 =
 * In development.
 * IndexNow tab: a "Download log (CSV)" button next to the log, disabled when there is nothing to download, and a notice there when the download could not be read.
+* Monthly archives of your posts are tracked like any other page, and come last when the list is trimmed; the filter `perfindex_date_archives` turns them off.
 * Foot of the screen: a "Pages to leave out" box for path patterns, and a line on the Pages tab with how many pages they leave out.
 * Google's reason for a page that isn't indexed is stored as a key, with a plain cause and fix and the two lines where Google and the local check disagree.
 * Pages tab: a Google result filter with counts, and the reason, its cause and fix, and any disagreement with the local check in the Google column.

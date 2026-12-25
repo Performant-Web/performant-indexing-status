@@ -242,9 +242,9 @@ final class Urls {
 	}
 
 	/**
-	 * The F1 rank: home, then posts, then terms, newest first. One constant for the cap and the Google run.
+	 * The F1 rank: home, posts, terms, then month archives, newest first. One constant for the cap and the Google run.
 	 */
-	const RANK = "ORDER BY CASE object_type WHEN 'home' THEN 0 WHEN 'post' THEN 1 ELSE 2 END, modified DESC, id DESC";
+	const RANK = "ORDER BY CASE object_type WHEN 'home' THEN 0 WHEN 'post' THEN 1 WHEN 'term' THEN 2 WHEN 'archive' THEN 3 ELSE 4 END, modified DESC, id DESC";
 
 	/**
 	 * The ids of the first tracked rows by the F1 rank (SPEC F6).
@@ -271,6 +271,42 @@ final class Urls {
 		// A derived table, because MySQL won't select from the table it deletes from.
 		$sql = $wpdb->prepare( "DELETE FROM {$table} WHERE id IN ( SELECT id FROM ( SELECT id FROM {$table} WHERE gone = 0 {$rank} LIMIT %d, 18446744073709551615 ) AS beyond )", self::max() ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 		return (int) $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+	}
+
+	/**
+	 * Add or update a month-archive row: a changed modified or URL is written; a missing row is added only within the cap (SPEC F11).
+	 *
+	 * @param array{id:int,url:string,modified:string} $month      The month.
+	 * @param bool                                     $within_cap Whether its place in the walk is within the cap.
+	 */
+	public static function track_archive( array $month, bool $within_cap ): void {
+		$row  = self::find_by_object( 'archive', $month['id'] );
+		$hash = self::hash( $month['url'] );
+		if ( $row ) {
+			if ( $hash !== $row['url_hash'] || $month['modified'] !== $row['modified'] || (int) $row['gone'] ) {
+				self::update(
+					(int) $row['id'],
+					array(
+						'url'      => $month['url'],
+						'url_hash' => $hash,
+						'modified' => $month['modified'],
+						'gone'     => 0,
+					)
+				);
+			}
+			return;
+		}
+		if ( $within_cap && ! self::find_by_hash( $hash ) ) {
+			self::insert(
+				array(
+					'url'            => $month['url'],
+					'object_type'    => 'archive',
+					'object_subtype' => 'month',
+					'object_id'      => $month['id'],
+					'modified'       => $month['modified'],
+				)
+			);
+		}
 	}
 
 	/**

@@ -121,7 +121,7 @@ class InventoryJobTest extends WP_UnitTestCase {
 		$this->assertArrayHasKey( get_category_link( $cat ), $rows );
 		$this->assertSame( 'password', $rows[ get_permalink( $pw ) ]['local_status'] );
 		$this->assertArrayNotHasKey( get_permalink( $private ), $rows );
-		$this->assertCount( 6, $rows );
+		$this->assertCount( 7, $rows ); // Home, 3 posts, the category, the password page and this month's archive.
 	}
 
 	/**
@@ -167,7 +167,7 @@ class InventoryJobTest extends WP_UnitTestCase {
 		foreach ( array_slice( $posts, 0, 6 ) as $id ) {
 			$this->assertArrayNotHasKey( get_permalink( $id ), $rows );
 		}
-		$this->assertSame( 27, Status::state()['total_urls'] );
+		$this->assertSame( 28, Status::state()['total_urls'] ); // Plus this month's archive.
 	}
 
 	/**
@@ -369,5 +369,111 @@ class InventoryJobTest extends WP_UnitTestCase {
 		$back = Urls::find_by_object( 'post', $id );
 		$this->assertSame( 'new', $back['local_status'] );
 		$this->assertSame( 0, Status::state()['left_out_by_patterns'] );
+	}
+
+	/**
+	 * Three published months and a page in a fourth.
+	 *
+	 * @return int[] The post ids.
+	 */
+	private function make_months(): array {
+		$this->set_permalink_structure( '/%postname%/' );
+		$ids = array();
+		foreach ( array( '2026-12-10', '2026-11-10', '2026-09-10' ) as $d ) {
+			$ids[] = self::factory()->post->create( array( 'post_date' => $d . ' 10:00:00' ) );
+		}
+		self::factory()->post->create( array( 'post_type' => 'page', 'post_date' => '2026-07-10 10:00:00' ) ); // phpcs:ignore
+		return $ids;
+	}
+
+	/**
+	 * Archive rows by object id.
+	 *
+	 * @return array<int, array>
+	 */
+	private function archive_rows(): array {
+		$out = array();
+		foreach ( $this->rows() as $r ) {
+			if ( 'archive' === $r['object_type'] ) {
+				$out[ (int) $r['object_id'] ] = $r;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * F11: one row per month with a post, none for a page's month.
+	 */
+	public function test_month_rows(): void {
+		$this->make_months();
+		$this->run_inventory();
+		$rows = $this->archive_rows();
+		$this->assertSame( array( 202612, 202611, 202609 ), array_keys( $rows ) );
+		$this->assertSame( get_month_link( 2026, 12 ), $rows[202612]['url'] );
+		$this->assertSame( 'month', $rows[202612]['object_subtype'] );
+		$this->assertSame( 'new', $rows[202612]['local_status'] );
+	}
+
+	/**
+	 * F11: an emptied month is deleted at once, with no request.
+	 */
+	public function test_emptied_month_is_deleted_without_a_ping(): void {
+		update_option( 'perfindex_indexnow_on', 1 );
+		$posts = $this->make_months();
+		$sent  = 0;
+		add_filter(
+			'pre_http_request',
+			function () use ( &$sent ) {
+				++$sent;
+				return new \WP_Error( 'spy', 'none' );
+			}
+		);
+		$this->run_inventory();
+		$rows = $this->archive_rows();
+		Urls::update( (int) $rows[202609]['id'], array( 'indexnow_state' => 'sent', 'indexnow_sent' => '2026-01-01 00:00:00' ) ); // phpcs:ignore
+		wp_trash_post( $posts[2] );
+		$this->run_inventory();
+		$this->assertArrayNotHasKey( 202609, $this->archive_rows() );
+		$this->assertArrayNotHasKey( 202609, $this->archive_rows_gone() );
+		$this->assertSame( 0, $sent );
+	}
+
+	/**
+	 * Gone archive rows.
+	 *
+	 * @return array<int, array>
+	 */
+	private function archive_rows_gone(): array {
+		global $wpdb;
+		$out = array();
+		foreach ( (array) $wpdb->get_results( 'SELECT * FROM ' . Lifecycle::table() . " WHERE gone = 1 AND object_type = 'archive'", ARRAY_A ) as $r ) {
+			$out[ (int) $r['object_id'] ] = $r;
+		}
+		return $out;
+	}
+
+	/**
+	 * F11: the filter turns the rows off.
+	 */
+	public function test_filter_removes_every_archive_row(): void {
+		$this->make_months();
+		$this->run_inventory();
+		$this->assertCount( 3, $this->archive_rows() );
+		add_filter( 'perfindex_date_archives', '__return_false' );
+		$this->run_inventory();
+		$this->assertSame( array(), $this->archive_rows() );
+		remove_filter( 'perfindex_date_archives', '__return_false' );
+	}
+
+	/**
+	 * F11 with F9: a pattern leaves months out and counts them.
+	 */
+	public function test_pattern_leaves_months_out(): void {
+		$this->make_months();
+		$this->patterns( "/2026/\n" );
+		$this->run_inventory();
+		$this->assertSame( array(), $this->archive_rows() );
+		$this->assertGreaterThanOrEqual( 3, Status::state()['left_out_by_patterns'] );
+		$this->patterns( '' );
 	}
 }
