@@ -392,11 +392,34 @@
 			} );
 	} );
 
+	const skipArea = foot.querySelector( '#perfindex-skip-text' );
+	const skipSave = foot.querySelector( '.perfindex-skip-save' );
+	const skipResult = foot.querySelector( '.perfindex-skip-result' );
+	skipArea.readOnly = false;
+	skipSave.disabled = false;
+	skipSave.addEventListener( 'click', () => {
+		skipResult.textContent = '';
+		window.wp
+			.apiFetch( {
+				path: '/performant-indexing/v1/settings',
+				method: 'POST',
+				data: { skip_patterns: skipArea.value },
+			} )
+			.then( ( answer ) => {
+				skipResult.textContent =
+					( answer && answer.message ) || text.saved;
+			} )
+			.catch( ( e ) => {
+				skipResult.textContent = ( e && e.message ) || '';
+			} );
+	} );
+
 	const copy = foot.querySelector( '.perfindex-copy' );
-	const area = foot.querySelector( 'textarea' );
+	const area = foot.querySelector( '.perfindex-diagnostics textarea' );
 	const copied = foot.querySelector( '.perfindex-copied' );
 	// Built on first open, so the screen itself stays within its query budget.
-	foot.querySelector( 'details' ).addEventListener( 'toggle', ( event ) => {
+	const diagnostics = foot.querySelector( '.perfindex-diagnostics' );
+	diagnostics.addEventListener( 'toggle', ( event ) => {
 		if ( ! event.target.open || area.value ) {
 			return;
 		}

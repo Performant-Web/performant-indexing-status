@@ -10,10 +10,14 @@ namespace Performant\IndexingStatus\Admin;
 use Performant\IndexingStatus\Core\Rest;
 use Performant\IndexingStatus\Core\Screen as Shell;
 use Performant\IndexingStatus\Core\Jobs;
+use Performant\IndexingStatus\Google\Credentials;
 use Performant\IndexingStatus\Google\Property;
 use Performant\IndexingStatus\Jobs\Checks;
 use Performant\IndexingStatus\Jobs\InspectJob;
+use Performant\IndexingStatus\Jobs\LocalCheckJob;
+use Performant\IndexingStatus\Jobs\InventoryJob;
 use Performant\IndexingStatus\Lifecycle;
+use Performant\IndexingStatus\SkipPatterns;
 use Performant\IndexingStatus\Status;
 
 /**
@@ -29,6 +33,7 @@ final class Screen {
 			wp_die( esc_html__( 'Sorry, you are not allowed to access this page.', 'performant-indexing-status' ), '', array( 'response' => 403 ) );
 		}
 		$has_table = Lifecycle::ensure_table();
+		self::prime_options();
 		echo '<div class="wrap"><h1>' . esc_html__( 'Indexing Status', 'performant-indexing-status' ) . '</h1>';
 		Shell::render_header( Status::header() );
 		if ( $has_table ) {
@@ -46,6 +51,22 @@ final class Screen {
 		}
 		self::render_foot();
 		echo '</div>';
+	}
+
+	/**
+	 * Read the screen's options that are not autoloaded in one query instead of one each, to stay within SPEC §10's budget.
+	 */
+	private static function prime_options(): void {
+		wp_prime_option_caches(
+			array(
+				SkipPatterns::OPTION,
+				Status::KEEP_OPTION,
+				Credentials::OPTION,
+				Jobs::OPTION . InspectJob::NAME,
+				Jobs::OPTION . LocalCheckJob::NAME,
+				Jobs::OPTION . InventoryJob::NAME,
+			)
+		);
 	}
 
 	/**
@@ -130,6 +151,7 @@ final class Screen {
 	 */
 	private static function render_foot(): void {
 		echo '<div class="perfindex-foot" style="margin-top:2em">';
+		self::render_skip_patterns();
 		echo '<p><label><input type="checkbox" class="perfindex-keep-data" disabled' . checked( '1', (string) get_option( Status::KEEP_OPTION, '0' ), false ) . '> ' . esc_html__( 'Keep data when the plugin is deleted', 'performant-indexing-status' ) . '</label> ';
 		echo '<span class="perfindex-keep-saved" aria-live="polite"></span><span class="perfindex-error" aria-live="polite"></span><br>';
 		echo '<span class="description">' . esc_html__( 'The list of pages and the log stay in the database. The Google key is always deleted.', 'performant-indexing-status' ) . '</span>';
@@ -139,6 +161,18 @@ final class Screen {
 		echo '<noscript><p>' . esc_html__( 'Without JavaScript, the same details are in Tools → Site Health → Info.', 'performant-indexing-status' ) . '</p></noscript>';
 		echo '<p><button type="button" class="button perfindex-copy" hidden>' . esc_html__( 'Copy', 'performant-indexing-status' ) . '</button> <span class="perfindex-copied" aria-live="polite"></span></p>';
 		echo '</details></div>';
+	}
+
+	/**
+	 * The closed "Pages to leave out" section: one pattern a line, saved through the settings route (SPEC F9).
+	 */
+	private static function render_skip_patterns(): void {
+		echo '<details class="perfindex-skip"><summary>' . esc_html__( 'Pages to leave out', 'performant-indexing-status' ) . '</summary>';
+		echo '<p><label for="perfindex-skip-text">' . esc_html__( 'One path pattern a line. * matches anything; $ at the end matches the end. A line starting with # is a note.', 'performant-indexing-status' ) . '</label><br>';
+		echo '<textarea id="perfindex-skip-text" class="large-text code" rows="6" readonly placeholder="' . esc_attr( "/cart/\n/tag/*/feed/$" ) . '">' . esc_textarea( SkipPatterns::text() ) . '</textarea></p>';
+		echo '<noscript><p>' . esc_html__( 'This box needs JavaScript.', 'performant-indexing-status' ) . '</p></noscript>';
+		echo '<p><button type="button" class="button perfindex-skip-save" disabled>' . esc_html__( 'Save patterns', 'performant-indexing-status' ) . '</button> ';
+		echo '<span class="perfindex-skip-result" aria-live="polite"></span></p></details>';
 	}
 
 	/**

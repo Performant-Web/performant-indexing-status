@@ -79,10 +79,23 @@ final class PagesTable extends WP_List_Table {
 	 */
 	public function render(): void {
 		$this->prepare_items();
+		$this->render_left_out();
 		echo '<form method="get"><input type="hidden" name="page" value="' . esc_attr( Shell::SLUG ) . '"><input type="hidden" name="tab" value="pages">';
 		$this->search_box( __( 'Search URLs', 'performant-indexing-status' ), 'perfindex-search' );
 		$this->display();
 		echo '</form>';
+	}
+
+	/**
+	 * "N pages are left out by your patterns", from the last run's state; nothing when 0 (SPEC F9).
+	 */
+	private function render_left_out(): void {
+		$left = (int) ( Status::state()['left_out_by_patterns'] ?? 0 );
+		if ( $left < 1 ) {
+			return;
+		}
+		/* translators: %s: number of pages. */
+		echo '<p class="perfindex-left-out">' . esc_html( sprintf( _n( '%s page is left out by your patterns', '%s pages are left out by your patterns', $left, 'performant-indexing-status' ), number_format_i18n( $left ) ) ) . '</p>';
 	}
 
 	/**
