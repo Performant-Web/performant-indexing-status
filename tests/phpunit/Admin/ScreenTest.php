@@ -405,6 +405,39 @@ class ScreenTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'Excluded by noindex (0)', $html );
 	}
 
+	/**
+	 * Screen::render() sends tab=reasons to the Reasons tab, not the Pages table (SPEC F8). ReasonsTabTest renders the
+	 * tab directly, so only this case fails when the routing in Screen::tab() is removed.
+	 */
+	public function test_reasons_tab_is_routed_from_the_address(): void {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$this->seed( 3 );
+		$saved_get = $_GET; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- restored below.
+		$_GET      = array( 'tab' => 'reasons' );
+		$html      = $this->render_page();
+		$_GET      = $saved_get;
+		$this->assertStringContainsString( 'class="perfindex-reasons"', $html );
+		$this->assertStringNotContainsString( 'perfindex-url', $html, 'the seeded pages are not listed as a Pages table' );
+	}
+
+	/**
+	 * Screen::query() passes the address's Google filter to the Pages table, so only the rows with that reason are
+	 * listed (SPEC F6). The filter test above passes a query array; this one goes through the address.
+	 */
+	public function test_google_filter_from_the_address_lists_only_its_rows(): void {
+		global $wpdb;
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$this->seed( 2 );
+		$wpdb->update( Lifecycle::table(), array( 'google_verdict' => 'neutral', 'google_reason' => 'crawled' ), array( 'url' => home_url( '/lab-1/' ) ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing -- short.
+		$wpdb->update( Lifecycle::table(), array( 'google_reason' => 'not-in-property' ), array( 'url' => home_url( '/lab-2/' ) ) );
+		$saved_get = $_GET; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- restored below.
+		$_GET      = array( 'google' => 'crawled' );
+		$html      = $this->render_page();
+		$_GET      = $saved_get;
+		$this->assertStringContainsString( 'perfindex-url">' . home_url( '/lab-1/' ) . '<', $html );
+		$this->assertStringNotContainsString( home_url( '/lab-2/' ), $html, 'the row with another reason is filtered out' );
+	}
+
 	public function test_google_cell_shows_reason_cause_fix_and_the_noindex_disagreement(): void {
 		$this->connect( true );
 		$html = $this->google_cell( array( 'google_verdict' => 'neutral', 'google_reason' => 'noindex', 'google_coverage' => "Excluded by 'noindex' tag", 'google_last_crawl' => '2026-01-01 00:00:00' ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing
