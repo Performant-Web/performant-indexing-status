@@ -1,0 +1,24 @@
+/*
+ * Tools → Indexing Status on a phone. WordPress hides the top tablenav's .actions below 782 px, which takes
+ * the Pages tab's filters (SPEC F8) with it. Show our filter row stacked and full width instead. The rule
+ * is scoped to .perfindex-filters, so WordPress's bulk-actions row keeps its own behaviour. This file loads
+ * only on our screen, so the rule can't reach other pages.
+ */
+@media screen and (max-width: 782px) {
+	.tablenav.top .actions.perfindex-filters {
+		display: block;
+		float: none;
+		inline-size: 100%;
+		padding-block-start: 0;
+	}
+
+	.perfindex-filters select,
+	.perfindex-filters .button {
+		display: block;
+		inline-size: 100%;
+		max-inline-size: none;
+		margin-block-end: 8px;
+		margin-inline-start: 0;
+		box-sizing: border-box;
+	}
+}

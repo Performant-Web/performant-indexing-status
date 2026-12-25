@@ -70,4 +70,30 @@ test.describe( 'Local check on the Pages tab', () => {
 		await expect( page.getByRole( 'button', { name: 'Check now' } ) ).toBeVisible();
 		await expect( page.locator( 'tbody tr', { hasText: '/lab-ok/' } ).first() ).toContainText( 'Can be indexed' );
 	} );
+
+	// Issue #148: WordPress hides the Pages tab's filter row below 782 px; our screen.css shows it stacked.
+	test.describe( 'on a phone (390 px)', () => {
+		test.use( { viewport: { width: 390, height: 844 } } );
+
+		test( 'the filters are visible, usable and the page does not scroll sideways', async ( { page } ) => {
+			await page.goto( SCREEN );
+			const actions = page.locator( '.perfindex-filters' );
+			await expect( actions.locator( '#perfindex-local' ) ).toBeVisible();
+			await expect( actions.locator( '#perfindex-google' ) ).toBeVisible();
+			await expect( actions.locator( '#perfindex-subtype' ) ).toBeVisible();
+			await expect( actions.locator( 'input[name="filter_action"]' ) ).toBeVisible();
+
+			await actions.locator( '#perfindex-local' ).selectOption( 'noindex' );
+			await actions.locator( 'input[name="filter_action"]' ).click();
+			await page.waitForURL( /local=noindex/ );
+			const rows = page.locator( 'tbody tr .perfindex-url' );
+			expect( await rows.count() ).toBeGreaterThan( 0 );
+			for ( const url of await rows.allTextContents() ) {
+				expect( url ).toMatch( /\/lab-noindex-/ );
+			}
+
+			const scrollWidth = await page.evaluate( () => document.documentElement.scrollWidth );
+			expect( scrollWidth, 'the page scrolls sideways at 390 px' ).toBeLessThanOrEqual( 390 );
+		} );
+	} );
 } );

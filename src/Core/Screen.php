@@ -36,13 +36,15 @@ final class Screen {
 	 * Add Tools → Indexing Status.
 	 */
 	public static function add_menu(): void {
-		self::$hook = (string) add_management_page(
+		add_management_page(
 			__( 'Indexing Status', 'performant-indexing-status' ),
 			__( 'Indexing Status', 'performant-indexing-status' ),
 			Rest::capability(),
 			self::SLUG,
 			array( Page::class, 'render' )
 		);
+		// Read the suffix WordPress uses for our page; add_management_page() doesn't return it everywhere.
+		self::$hook = (string) get_plugin_page_hookname( self::SLUG, 'tools.php' );
 	}
 
 	/**
@@ -54,6 +56,13 @@ final class Screen {
 		if ( '' === self::$hook || self::$hook !== $hook_suffix ) {
 			return;
 		}
+		// A phone-width rule for the Pages tab's filter row; it loads here only, so it can't reach other screens.
+		wp_enqueue_style(
+			'perfindex-screen-css',
+			plugins_url( 'assets/css/screen.css', PERFINDEX_FILE ),
+			array( 'common', 'list-tables' ),
+			PERFINDEX_VERSION
+		);
 		wp_enqueue_script(
 			'perfindex-screen',
 			plugins_url( 'assets/js/screen.js', PERFINDEX_FILE ),

@@ -270,7 +270,7 @@ final class PagesTable extends WP_List_Table {
 			return;
 		}
 		$counts = Status::counts();
-		echo '<div class="alignleft actions"><label class="screen-reader-text" for="perfindex-local">' . esc_html__( 'Local status', 'performant-indexing-status' ) . '</label><select name="local" id="perfindex-local"><option value="">' . esc_html__( 'All local statuses', 'performant-indexing-status' ) . '</option>';
+		echo '<div class="alignleft actions perfindex-filters"><label class="screen-reader-text" for="perfindex-local">' . esc_html__( 'Local status', 'performant-indexing-status' ) . '</label><select name="local" id="perfindex-local"><option value="">' . esc_html__( 'All local statuses', 'performant-indexing-status' ) . '</option>';
 		foreach ( Analyzer::statuses() as $status ) {
 			printf( '<option value="%s"%s>%s (%s)</option>', esc_attr( $status ), selected( $this->query['local'], $status, false ), esc_html( Analyzer::label( $status ) ), esc_html( number_format_i18n( $counts[ $status ] ?? 0 ) ) );
 		}
