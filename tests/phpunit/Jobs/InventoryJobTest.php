@@ -12,6 +12,7 @@ use Performant\IndexingStatus\Jobs\InventoryJob;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\Status;
 use Performant\IndexingStatus\Urls;
+use Performant\IndexingStatus\SkipPatterns;
 use WP_UnitTestCase;
 
 // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL -- reading our own table in tests.
@@ -292,5 +293,81 @@ class InventoryJobTest extends WP_UnitTestCase {
 		} while ( Jobs::run_batch( 'inventory' ) );
 		$this->assertGreaterThanOrEqual( 3, $batches );
 		$this->assertTrue( Jobs::status( 'dummy' )['running'] );
+	}
+
+	/**
+	 * Store patterns for a test.
+	 *
+	 * @param string $text Pattern text.
+	 */
+	private function patterns( string $text ): void {
+		update_option( SkipPatterns::OPTION, $text, false );
+		SkipPatterns::reset();
+	}
+
+	/**
+	 * F9: left-out pages get no row and are counted; a term archive stays.
+	 */
+	public function test_patterns_leave_pages_out_and_count_them(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		$this->patterns( "/cart/\n/tag/*/feed/$\n" );
+		$cart = self::factory()->post->create(
+			array(
+				'post_type' => 'page',
+				'post_name' => 'cart',
+			)
+		);
+		$co   = self::factory()->post->create(
+			array(
+				'post_type'   => 'page',
+				'post_name'   => 'checkout',
+				'post_parent' => $cart,
+			)
+		);
+		$tag  = self::factory()->tag->create( array( 'name' => 'news' ) );
+		self::factory()->post->create( array( 'tags_input' => array( 'news' ) ) );
+		$this->run_inventory();
+		$rows = $this->rows();
+		$this->assertArrayNotHasKey( get_permalink( $cart ), $rows );
+		$this->assertArrayNotHasKey( get_permalink( $co ), $rows );
+		$this->assertArrayHasKey( get_tag_link( $tag ), $rows );
+		$this->assertSame( 2, Status::state()['left_out_by_patterns'] );
+		$this->patterns( '' );
+	}
+
+	/**
+	 * F9: a pattern added later deletes a sent row with no ping; removing it adds the row back.
+	 */
+	public function test_pattern_deletes_without_ping_and_comes_back(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		update_option( 'perfindex_indexnow_on', 1 );
+		$requests = 0;
+		add_filter(
+			'pre_http_request',
+			function () use ( &$requests ) {
+				++$requests;
+				return new \WP_Error( 'spy', 'none' );
+			}
+		);
+		$id = self::factory()->post->create( array( 'post_name' => 'secret' ) );
+		$this->run_inventory();
+		$row = Urls::find_by_object( 'post', $id );
+		Urls::update(
+			(int) $row['id'],
+			array(
+				'indexnow_state' => 'sent',
+				'indexnow_sent'  => '2026-01-01 00:00:00',
+			)
+		);
+		$this->patterns( "/secret/\n" );
+		$this->run_inventory();
+		$this->assertNull( Urls::find_by_object( 'post', $id ) );
+		$this->assertSame( 1, Status::state()['left_out_by_patterns'] );
+		$this->assertSame( 0, $requests );
+		$this->patterns( '' );
+		$this->run_inventory();
+		$back = Urls::find_by_object( 'post', $id );
+		$this->assertSame( 'new', $back['local_status'] );
+		$this->assertSame( 0, Status::state()['left_out_by_patterns'] );
 	}
 }

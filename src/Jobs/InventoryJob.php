@@ -8,6 +8,7 @@
 namespace Performant\IndexingStatus\Jobs;
 
 use Performant\IndexingStatus\Core\Jobs;
+use Performant\IndexingStatus\SkipPatterns;
 use Performant\IndexingStatus\Status;
 use Performant\IndexingStatus\Urls;
 use WP_Post;
@@ -35,6 +36,7 @@ final class InventoryJob {
 			'cursor' => array(),
 			'total'  => 0,
 			'done'   => 0,
+			'left'   => 0,
 		);
 		if ( ! isset( $state['expected'] ) ) {
 			$state['expected'] = self::expected();
@@ -149,7 +151,9 @@ final class InventoryJob {
 			--$left;
 			++$state['done'];
 			$post = get_post( (int) $r->ID );
-			if ( $post && Urls::post_is_tracked( $post ) ) {
+			if ( $post && Urls::post_left_out_by_pattern( $post ) ) {
+				++$state['left'];
+			} elseif ( $post && Urls::post_is_tracked( $post ) ) {
 				++$state['total'];
 				self::reconcile_post( $post, $state['total'] <= Urls::max() );
 			}
@@ -187,6 +191,11 @@ final class InventoryJob {
 			$state['cursor']['offset'] = (int) ( $state['cursor']['offset'] ?? 0 ) + 1;
 			--$left;
 			++$state['done'];
+			$link = self::term_link( $term );
+			if ( '' !== $link && SkipPatterns::matches( $link ) ) {
+				++$state['left'];
+				continue;
+			}
 			$url = self::term_url( $term );
 			if ( '' !== $url ) {
 				++$state['total'];
@@ -230,7 +239,12 @@ final class InventoryJob {
 	private static function finish( array $state ): void {
 		Urls::trim_to_cap();
 		Urls::delete_finished_gone();
-		Status::update_state( array( 'total_urls' => (int) $state['total'] ) );
+		Status::update_state(
+			array(
+				'total_urls'           => (int) $state['total'],
+				'left_out_by_patterns' => (int) ( $state['left'] ?? 0 ),
+			)
+		);
 		if ( ! empty( $state['then'] ) ) {
 			Jobs::start( (string) $state['then'] );
 		}
@@ -262,6 +276,10 @@ final class InventoryJob {
 	private static function sweep_post( array $row ): void {
 		$post  = get_post( (int) $row['object_id'] );
 		$front = 'page' === get_option( 'show_on_front' ) && (int) get_option( 'page_on_front' ) === (int) $row['object_id'];
+		if ( $post && ! $front && Urls::post_left_out_by_pattern( $post ) ) {
+			Urls::delete( (int) $row['id'] ); // Still public, only left out: no removal ping (SPEC F9).
+			return;
+		}
 		if ( ! $post || $front || ! Urls::post_is_tracked( $post ) ) {
 			Urls::mark_gone( (int) $row['id'] );
 			return;
@@ -279,7 +297,13 @@ final class InventoryJob {
 	 */
 	private static function sweep_term( array $row ): void {
 		$term = get_term( (int) $row['object_id'], (string) $row['object_subtype'] );
-		$url  = $term instanceof WP_Term && $term->count > 0 && in_array( $term->taxonomy, Urls::taxonomies(), true ) ? self::term_url( $term ) : '';
+		$live = $term instanceof WP_Term && $term->count > 0 && in_array( $term->taxonomy, Urls::taxonomies(), true );
+		$link = $live ? self::term_link( $term ) : '';
+		if ( '' !== $link && SkipPatterns::matches( $link ) ) {
+			Urls::delete( (int) $row['id'] );
+			return;
+		}
+		$url = $live ? self::term_url( $term ) : '';
 		if ( '' === $url ) {
 			Urls::mark_gone( (int) $row['id'] );
 		} elseif ( Urls::hash( $url ) !== $row['url_hash'] ) {
@@ -288,19 +312,26 @@ final class InventoryJob {
 	}
 
 	/**
-	 * A term's public URL, or '' when it has none or the filter skips it.
+	 * A term's link, or '' when it has none.
 	 *
 	 * @param mixed $term A term.
 	 */
-	private static function term_url( $term ): string {
+	private static function term_link( $term ): string {
 		if ( ! $term instanceof WP_Term ) {
 			return '';
 		}
 		$url = get_term_link( $term );
-		if ( is_wp_error( $url ) || '' === $url || apply_filters( 'perfindex_skip_url', false, $url ) ) { // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals -- our own hook.
-			return '';
-		}
-		return $url;
+		return is_wp_error( $url ) ? '' : (string) $url;
+	}
+
+	/**
+	 * A term's public URL, or '' when it has none or it is left out.
+	 *
+	 * @param mixed $term A term.
+	 */
+	private static function term_url( $term ): string {
+		$url = self::term_link( $term );
+		return '' === $url || Urls::left_out( $url ) ? '' : $url;
 	}
 
 	/**

@@ -289,4 +289,35 @@ class QueueTest extends WP_UnitTestCase {
 		$this->assertSame( 0, Queue::rows( array( $ids['a'] ) ) );
 		$this->assertSame( 0, Queue::failed() );
 	}
+
+	/**
+	 * F9: with IndexNow on, a row left out by a pattern is never queued.
+	 */
+	public function test_pattern_left_out_rows_are_never_queued(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		update_option( 'perfindex_indexnow_on', 1 );
+		$id = self::factory()->post->create( array( 'post_name' => 'private-ish' ) );
+		update_option( \Performant\IndexingStatus\SkipPatterns::OPTION, "/private-ish/\n", false );
+		\Performant\IndexingStatus\SkipPatterns::reset();
+		Jobs::register(
+			'inventory',
+			array(
+				'callback'   => array( InventoryJob::class, 'batch' ),
+				'time_limit' => 20,
+			)
+		);
+		Jobs::start( 'inventory' );
+		while ( Jobs::run_batch( 'inventory' ) ) {} // phpcs:ignore
+		wp_update_post(
+			array(
+				'ID'         => $id,
+				'post_title' => 'Changed',
+			)
+		);
+		$this->assertSame( array(), $this->rows( "object_type = 'post' AND object_id = $id" ) );
+		$this->assertSame( array(), $this->rows( "indexnow_state = 'queued' AND object_type <> 'home'" ) );
+		$this->assertSame( 0, $this->http );
+		update_option( \Performant\IndexingStatus\SkipPatterns::OPTION, '', false );
+		\Performant\IndexingStatus\SkipPatterns::reset();
+	}
 }
