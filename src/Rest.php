@@ -137,11 +137,11 @@ final class Rest {
 				'methods'  => WP_REST_Server::CREATABLE,
 				'callback' => array( self::class, 'settings' ),
 				'args'     => array(
-					'keep_data' => array(
+					'keep_data'     => array(
 						'type'              => 'boolean',
-						'required'          => true,
 						'sanitize_callback' => 'rest_sanitize_boolean',
 					),
+					'skip_patterns' => array( 'type' => 'string' ),
 				),
 			)
 		);
@@ -207,14 +207,34 @@ final class Rest {
 	}
 
 	/**
-	 * POST /settings: the Keep data box (SPEC F8). Stored off-autoload, read only at uninstall.
+	 * POST /settings: the Keep data box (F8) and the skip patterns (F9), either alone. Makes no request and touches no row.
 	 *
 	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
 	 */
-	public static function settings( WP_REST_Request $request ): WP_REST_Response {
-		$on = (bool) $request->get_param( 'keep_data' );
-		update_option( Status::KEEP_OPTION, $on ? '1' : '0', false );
-		return new WP_REST_Response( array( 'keep_data' => $on ), 200 );
+	public static function settings( WP_REST_Request $request ) {
+		$keep     = $request->get_param( 'keep_data' );
+		$patterns = $request->get_param( 'skip_patterns' );
+		if ( null === $keep && null === $patterns ) {
+			return Base::error( 'rest_missing_callback_param', __( 'Send keep_data or skip_patterns.', 'performant-indexing-status' ), 400 );
+		}
+		if ( null !== $patterns ) {
+			$saved = SkipPatterns::save( (string) $patterns );
+			if ( is_wp_error( $saved ) ) {
+				return new WP_Error( 'perfindex_bad_pattern', $saved->get_error_message(), array( 'status' => 400 ) + (array) $saved->get_error_data() );
+			}
+		}
+		if ( null !== $keep ) {
+			update_option( Status::KEEP_OPTION, (bool) $keep ? '1' : '0', false );
+		}
+		return new WP_REST_Response(
+			array(
+				'keep_data'     => '1' === (string) get_option( Status::KEEP_OPTION, '0' ),
+				'skip_patterns' => SkipPatterns::text(),
+				'message'       => __( 'Saved. The next Check now applies this.', 'performant-indexing-status' ),
+			),
+			200
+		);
 	}
 
 	/**

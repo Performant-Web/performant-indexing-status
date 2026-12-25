@@ -161,7 +161,7 @@ final class RobotsTxt {
 	 * @param string $pattern Normalised rule value (* wildcard, trailing $ anchor).
 	 * @param string $path    Normalised path.
 	 */
-	private static function matches( string $pattern, string $path ): bool {
+	public static function matches( string $pattern, string $path ): bool {
 		$anchored = str_ends_with( $pattern, '$' );
 		if ( $anchored ) {
 			$pattern = substr( $pattern, 0, -1 );

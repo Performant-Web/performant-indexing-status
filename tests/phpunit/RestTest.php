@@ -546,13 +546,13 @@ class RestTest extends WP_UnitTestCase {
 		$request->set_body_params( array( 'keep_data' => true ) );
 		$response = rest_do_request( $request );
 		$this->assertSame( 200, $response->get_status() );
-		$this->assertSame( array( 'keep_data' => true ), $response->get_data() );
+		$this->assertSame( true, $response->get_data()['keep_data'] );
 		$this->assertSame( '1', get_option( 'perfindex_keep_data' ) );
 		global $wpdb;
 		$this->assertSame( 'off', $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", 'perfindex_keep_data' ) ) ); // phpcs:ignore WordPress.DB
 		$request = new WP_REST_Request( 'POST', '/performant-indexing/v1/settings' );
 		$request->set_body_params( array( 'keep_data' => false ) );
-		$this->assertSame( array( 'keep_data' => false ), rest_do_request( $request )->get_data() );
+		$this->assertFalse( rest_do_request( $request )->get_data()['keep_data'] );
 		$this->assertSame( '0', get_option( 'perfindex_keep_data' ) );
 	}
 
@@ -575,5 +575,44 @@ class RestTest extends WP_UnitTestCase {
 		$this->assertSame( 403, $send() );
 		wp_set_current_user( 0 );
 		$this->assertSame( 401, $send() );
+	}
+
+	private function save_patterns( string $text ): \WP_REST_Response {
+		$request = new WP_REST_Request( 'POST', '/performant-indexing/v1/settings' );
+		$request->set_body_params( array( 'skip_patterns' => $text ) );
+		return rest_do_request( $request );
+	}
+
+	public function test_settings_saves_skip_patterns_alone_without_a_request(): void {
+		delete_option( 'perfindex_skip_patterns' );
+		$calls = 0;
+		add_filter(
+			'pre_http_request',
+			static function ( $pre ) use ( &$calls ) {
+				++$calls;
+				return $pre;
+			}
+		);
+		$response = $this->save_patterns( "# note\n/cart/\n" );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( "# note\n/cart/\n", $response->get_data()['skip_patterns'] );
+		$this->assertSame( 'Saved. The next Check now applies this.', $response->get_data()['message'] );
+		$this->assertSame( 0, $calls );
+	}
+
+	public function test_settings_refuses_a_bad_pattern_with_its_line(): void {
+		update_option( 'perfindex_skip_patterns', '/old/', false );
+		$response = $this->save_patterns( "/ok/\ncart" );
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'perfindex_bad_pattern', $response->get_data()['code'] );
+		$this->assertSame( 2, $response->get_data()['data']['line'] );
+		$this->assertSame( '/old/', get_option( 'perfindex_skip_patterns' ) );
+	}
+
+	public function test_settings_skip_patterns_need_a_capability(): void {
+		update_option( 'perfindex_skip_patterns', '/old/', false );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
+		$this->assertSame( 403, $this->save_patterns( '/new/' )->get_status() );
+		$this->assertSame( '/old/', get_option( 'perfindex_skip_patterns' ) );
 	}
 }

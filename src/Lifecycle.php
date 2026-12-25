@@ -36,6 +36,7 @@ final class Lifecycle {
 			'perfindex_google_property',
 			'perfindex_state',
 			'perfindex_keep_data',
+			'perfindex_skip_patterns',
 		),
 		'network_options' => array( 'perfindex_cleaned' ),
 		'option_prefix'   => 'perfindex_job_',

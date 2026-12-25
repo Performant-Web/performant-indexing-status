@@ -388,8 +388,17 @@ class LifecycleTest extends WP_UnitTestCase {
 		return $ids;
 	}
 
+	public function test_uninstall_deletes_the_skip_patterns() {
+		Lifecycle::activate();
+		add_option( 'perfindex_skip_patterns', '/cart/', '', false );
+		global $wpdb;
+		$this->assertSame( 'off', $wpdb->get_var( $wpdb->prepare( "SELECT autoload FROM {$wpdb->options} WHERE option_name = %s", 'perfindex_skip_patterns' ) ) ); // phpcs:ignore WordPress.DB
+		Lifecycle::uninstall();
+		$this->assertFalse( get_option( 'perfindex_skip_patterns' ) );
+	}
+
 	private function store_everything(): void {
-		foreach ( array( 'perfindex_indexnow_on', 'perfindex_indexnow_key', 'perfindex_google_key', 'perfindex_google_property', 'perfindex_job_inventory' ) as $option ) {
+		foreach ( array( 'perfindex_indexnow_on', 'perfindex_indexnow_key', 'perfindex_google_key', 'perfindex_google_property', 'perfindex_skip_patterns', 'perfindex_job_inventory' ) as $option ) {
 			update_option( $option, 'x', false );
 		}
 		Status::update_state( array( 'checked' => true ) );
