@@ -193,17 +193,78 @@ class ChecksTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * One inventory and local-check run ends the same on Action Scheduler (WOOCOMMERCE=on) and on plain
-	 * WP-Cron: the runner's results do not depend on what dispatches the batches (SPEC §12).
+	 * Run the queued batches through the scheduler that holds them, until nothing is left.
+	 *
+	 * @param bool $action_scheduler True to dispatch Action Scheduler's pending actions, false for WP-Cron events.
+	 * @return int Batches dispatched.
 	 */
-	public function test_a_run_gives_the_same_results_on_either_scheduler(): void {
-		$this->assertTrue( Checks::start_local() );
-		$this->run_until_idle();
+	private function run_through_scheduler( bool $action_scheduler ): int {
+		$dispatched = 0;
+		for ( $i = 0; $i < 50; $i++ ) {
+			if ( null === Checks::running() ) {
+				break;
+			}
+			foreach ( array( 'inventory', 'local_check' ) as $name ) {
+				if ( $action_scheduler ) {
+					$ids = as_get_scheduled_actions(
+						array(
+							'hook'   => Jobs::HOOK,
+							'group'  => Jobs::GROUP,
+							'args'   => array( $name ),
+							'status' => \ActionScheduler_Store::STATUS_PENDING,
+						),
+						'ids'
+					);
+					foreach ( $ids as $id ) {
+						do_action( Jobs::HOOK, $name ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- our own hook.
+						as_unschedule_action( Jobs::HOOK, array( $name ), Jobs::GROUP );
+						++$dispatched;
+					}
+				} elseif ( wp_next_scheduled( Jobs::HOOK, array( $name ) ) ) {
+					wp_clear_scheduled_hook( Jobs::HOOK, array( $name ) );
+					do_action( Jobs::HOOK, $name ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.DynamicHooknameFound -- our own hook.
+					++$dispatched;
+				}
+			}
+		}
+		return $dispatched;
+	}
+
+	private function assert_the_run_ended_well(): void {
+		$this->assertNull( Checks::running() );
 		global $wpdb;
 		$statuses = $wpdb->get_col( 'SELECT DISTINCT local_status FROM ' . Lifecycle::table() . ' WHERE gone = 0' );
 		$this->assertSame( array( 'indexable' ), $statuses );
 		$total = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Lifecycle::table() . ' WHERE gone = 0' );
 		$this->assertSame( array( "Checked $total pages: $total can be indexed, 0 can't, 0 could not be checked" ), self::summaries() );
 		$this->assertSame( 'green', Status::header()['colour'] );
+	}
+
+	/**
+	 * A run dispatched by WP-Cron events ends with every row indexable (SPEC §12). Skips when Action Scheduler
+	 * is loaded (WOOCOMMERCE=on), because it then holds the batches.
+	 */
+	public function test_a_run_on_wp_cron_gives_the_expected_results(): void {
+		if ( function_exists( 'as_enqueue_async_action' ) ) {
+			$this->markTestSkipped( 'Action Scheduler is loaded.' );
+		}
+		$this->assertTrue( Checks::start_local() );
+		$this->assertNotFalse( wp_next_scheduled( Jobs::HOOK, array( 'inventory' ) ), 'WP-Cron holds the first batch.' );
+		$this->assertGreaterThan( 0, $this->run_through_scheduler( false ) );
+		$this->assert_the_run_ended_well();
+	}
+
+	/**
+	 * The same run dispatched by Action Scheduler's pending actions ends the same (SPEC §12). Skips when
+	 * Action Scheduler is not loaded (WOOCOMMERCE=on).
+	 */
+	public function test_a_run_on_action_scheduler_gives_the_expected_results(): void {
+		if ( ! function_exists( 'as_enqueue_async_action' ) ) {
+			$this->markTestSkipped( 'Action Scheduler is not loaded (WOOCOMMERCE=on).' );
+		}
+		$this->assertTrue( Checks::start_local() );
+		$this->assertFalse( wp_next_scheduled( Jobs::HOOK, array( 'inventory' ) ), 'WP-Cron holds nothing.' );
+		$this->assertGreaterThan( 0, $this->run_through_scheduler( true ) );
+		$this->assert_the_run_ended_well();
 	}
 }
