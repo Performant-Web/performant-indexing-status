@@ -324,8 +324,14 @@ check_large_data() {
 		w() { runuser -u www-data -- wp "$@"; }
 		rc=0
 		m() { w eval-file '"$f"'/measure.php $1 || rc=1; }
+		# 5,000 posts per WP-CLI process: one process for all 20,000 runs out of the 128 MB PHP
+		# limit (core keeps ~5 KB of cache per post), so it stops near 15,000.
 		have=$(w post list --post_type=post --post_status=publish --format=count)
-		[ "$have" -ge 20000 ] || w post generate --count=$((20000 - have)) --post_author=1 >/dev/null
+		while [ "$have" -lt 20000 ]; do
+			n=$((20000 - have)); [ "$n" -le 5000 ] || n=5000
+			w post generate --count=$n --post_author=1 >/dev/null
+			have=$((have + n))
+		done
 		w eval "\\Performant\\IndexingStatus\\Lifecycle::ensure_table();" >/dev/null
 		m inventory
 		w eval-file '"$f"'/seed.php 5000
