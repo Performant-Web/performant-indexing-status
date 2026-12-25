@@ -544,6 +544,31 @@ class ScreenTest extends WP_UnitTestCase {
 		);
 	}
 
+	public function test_skip_box_shows_stored_text_escaped(): void {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		update_option( 'perfindex_skip_patterns', "/a/\n# <b>note</b>" );
+		$html = $this->render_page();
+		$this->assertStringContainsString( '<details class="perfindex-skip">', $html );
+		$this->assertStringContainsString( "/a/\n# &lt;b&gt;note&lt;/b&gt;</textarea>", $html );
+	}
+
+	public function test_skip_box_placeholder_when_empty(): void {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		delete_option( 'perfindex_skip_patterns' );
+		$this->assertStringContainsString( "placeholder=\"/cart/\n/tag/*/feed/$\"", $this->render_page() );
+	}
+
+	public function test_left_out_line_uses_state_and_is_absent_at_zero(): void {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$this->assertStringNotContainsString( 'left out by your patterns', $this->render_page() );
+		Status::update_state( array( 'left_out_by_patterns' => 1 ) );
+		$this->assertStringContainsString( '1 page is left out by your patterns', $this->render_page() );
+		Status::update_state( array( 'left_out_by_patterns' => 2 ) );
+		$this->assertStringContainsString( '2 pages are left out by your patterns', $this->render_page() );
+		Status::update_state( array( 'left_out_by_patterns' => 0 ) );
+		$this->assertStringNotContainsString( 'left out by your patterns', $this->render_page() );
+	}
+
 	/**
 	 * The Pages tab's HTML as an administrator sees it.
 	 */

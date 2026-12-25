@@ -232,3 +232,15 @@ function perfindex_lab_indexnow_answer( string $mode ) {
 		'filename' => null,
 	);
 }
+
+/**
+ * Seed the F9 pages (SPEC §8b): /cart/, /cart/checkout/ and /tag/news/ with one post. Idempotent; the spec runs it with wp eval.
+ */
+function perfindex_lab_seed_f9(): void {
+	if ( get_page_by_path( 'cart' ) ) {
+		return;
+	}
+	$cart = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Cart', 'post_name' => 'cart' ) );
+	wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Checkout', 'post_name' => 'checkout', 'post_parent' => $cart ) );
+	wp_insert_post( array( 'post_status' => 'publish', 'post_title' => 'News post', 'tags_input' => array( 'news' ) ) );
+}

@@ -59,13 +59,13 @@ Use one. Each plugin would send the same pages on its own.
 
 = How do I leave a page out? =
 
-Use the `perfindex_skip_url` filter. A page for which it returns true is never tracked, checked or sent. This example leaves out every URL under /thank-you/:
+Open "Pages to leave out" at the foot of the screen and type one path pattern a line: `*` matches anything and `$` at the end matches the end. For example `/cart/` leaves out the cart page and everything under it, and `/tag/*/feed/$` leaves out every tag feed. A line starting with # is a note. The next Check now applies your patterns, and the Pages tab says how many pages they leave out.
+
+Developers can also use the `perfindex_skip_url` filter. A page for which it returns true is never tracked, checked or sent. This example leaves out every URL under /thank-you/:
 
 `add_filter( 'perfindex_skip_url', function ( $skip, $url ) {`
 `	return $skip || false !== strpos( $url, '/thank-you/' );`
 `}, 10, 2 );`
-
-Leaving out pages by patterns on the screen is planned for a later version.
 
 = Why does a page say "Could not check"? =
 
@@ -75,6 +75,7 @@ The plugin's request to the page failed: a timeout, a DNS, TLS or connection err
 
 = 0.1.0 =
 * In development.
+* Foot of the screen: a "Pages to leave out" box for path patterns, and a line on the Pages tab with how many pages they leave out.
 * Google's reason for a page that isn't indexed is stored as a key, with a plain cause and fix and the two lines where Google and the local check disagree.
 * Pages tab: a Google result filter with counts, and the reason, its cause and fix, and any disagreement with the local check in the Google column.
 * Reasons tab: Google's reasons and the local statuses grouped with counts, each line linking to the Pages tab filtered to those pages.
