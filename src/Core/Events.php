@@ -70,13 +70,25 @@ final class Events {
 	 *
 	 * @param string|null $kind   Only this kind, or all.
 	 * @param int         $limit  How many.
-	 * @param int         $offset How many to skip.
+	 * @param int         $offset    How many to skip.
+	 * @param int         $max_id    Only entries with an id up to this one, or 0 for all.
+	 * @param int         $before_id Only entries with an id below this one, or 0 for all (a page that doesn't shift as entries arrive).
 	 * @return array<int, array<string, mixed>> Each with id, created, kind, result, code, message and data (decoded).
 	 */
-	public static function recent( ?string $kind = null, int $limit = 50, int $offset = 0 ): array {
+	public static function recent( ?string $kind = null, int $limit = 50, int $offset = 0, int $max_id = 0, int $before_id = 0 ): array {
 		global $wpdb;
-		$table      = esc_sql( Lifecycle::log_table() );
-		$where      = null === $kind ? '' : $wpdb->prepare( 'WHERE kind = %s', $kind );
+		$table   = esc_sql( Lifecycle::log_table() );
+		$clauses = array( '1=1' );
+		if ( null !== $kind ) {
+			$clauses[] = $wpdb->prepare( 'kind = %s', $kind );
+		}
+		if ( $max_id > 0 ) {
+			$clauses[] = $wpdb->prepare( 'id <= %d', $max_id );
+		}
+		if ( $before_id > 0 ) {
+			$clauses[] = $wpdb->prepare( 'id < %d', $before_id );
+		}
+		$where      = 'WHERE ' . implode( ' AND ', $clauses );
 		$suppressed = $wpdb->suppress_errors( true );
 		$rows       = $wpdb->get_results(
 			$wpdb->prepare( "SELECT * FROM {$table} {$where} ORDER BY id DESC LIMIT %d OFFSET %d", max( 1, $limit ), max( 0, $offset ) ),

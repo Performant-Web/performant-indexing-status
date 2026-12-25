@@ -40,7 +40,7 @@ final class Lifecycle {
 		),
 		'network_options' => array( 'perfindex_cleaned' ),
 		'option_prefix'   => 'perfindex_job_',
-		'transients'      => array( 'perfindex_google_token', 'perfindex_google_done', 'perfindex_robots' ),
+		'transients'      => array( 'perfindex_google_token', 'perfindex_google_done', 'perfindex_robots', 'perfindex_log_error' ),
 		'hook_prefix'     => 'perfindex_',
 		'as_group'        => 'perfindex',
 	);

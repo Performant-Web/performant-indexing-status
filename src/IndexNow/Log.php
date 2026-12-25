@@ -61,6 +61,31 @@ final class Log {
 	}
 
 	/**
+	 * The next page of ping entries for a walk through the whole log: below the last id seen, up to the id the walk began at.
+	 *
+	 * @param int $newest    The newest id when the walk began.
+	 * @param int $before_id The oldest id of the previous page, or 0 for the first.
+	 * @param int $per_page  Entries a page.
+	 * @return array<int, array<string, mixed>> As entries().
+	 */
+	public static function walk( int $newest, int $before_id, int $per_page ): array {
+		$rows = Events::recent( self::KIND, $per_page, 0, $newest, $before_id );
+		return array_map( array( self::class, 'entry' ), $rows );
+	}
+
+	/**
+	 * The id of the newest ping entry, or 0.
+	 */
+	public static function newest_id(): int {
+		global $wpdb;
+		$table      = esc_sql( Lifecycle::log_table() );
+		$suppressed = $wpdb->suppress_errors( true );
+		$id         = (int) $wpdb->get_var( $wpdb->prepare( "SELECT MAX(id) FROM {$table} WHERE kind = %s", self::KIND ) );
+		$wpdb->suppress_errors( $suppressed );
+		return $id;
+	}
+
+	/**
 	 * How many ping entries there are, for the pager.
 	 */
 	public static function total(): int {
