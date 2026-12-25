@@ -104,4 +104,11 @@ class DiagnosticsTest extends WP_UnitTestCase {
 		$this->assertSame( 'Performant Indexing Status', $info['performant-indexing-status']['label'] );
 		$this->assertSame( 'off', $info['performant-indexing-status']['fields']['keep-data']['value'] );
 	}
+
+	public function test_local_status_counts_include_archive_rows(): void {
+		global $wpdb;
+		$wpdb->query( 'INSERT INTO ' . Lifecycle::table() . " (url_hash, url, object_type, object_subtype, object_id, modified, local_status) VALUES ('m', 'z', 'archive', 'month', 202612, '2020-01-01 00:00:00', 'noindex')" );
+		Status::forget_counts();
+		$this->assertStringContainsString( 'Local status: noindex 1', Diagnostics::text() );
+	}
 }

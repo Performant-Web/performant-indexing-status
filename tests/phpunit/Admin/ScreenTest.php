@@ -577,4 +577,26 @@ class ScreenTest extends WP_UnitTestCase {
 		Screen::render();
 		return (string) ob_get_clean();
 	}
+
+	public function test_month_archive_filter_and_title(): void {
+		$this->seed( 2 );
+		global $wpdb;
+		$url = home_url( '/2026/12/' );
+		$wpdb->query( $wpdb->prepare( 'INSERT INTO ' . Lifecycle::table() . " (url_hash, url, object_type, object_subtype, object_id, modified, local_status) VALUES (%s, %s, 'archive', 'month', 202612, '2026-12-01 00:00:00', 'indexable')", md5( $url ), $url ) );
+		Status::forget_counts();
+
+		$items = $this->table( array( 'subtype' => 'month' ) )->items;
+		$this->assertCount( 1, $items );
+		$this->assertSame( 'archive', $items[0]['object_type'] );
+
+		$last = $this->table()->items;
+		$this->assertSame( 'archive', end( $last )['object_type'] );
+
+		ob_start();
+		$this->table( array( 'subtype' => 'month' ) )->display_rows();
+		$html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'December 2026', $html );
+
+		$this->assertStringContainsString( '>Month archive</option>', $this->html() );
+	}
 }

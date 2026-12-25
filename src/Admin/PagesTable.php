@@ -20,6 +20,7 @@ use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\LocalCheck\Analyzer;
 use Performant\IndexingStatus\Reasons;
 use Performant\IndexingStatus\Status;
+use Performant\IndexingStatus\Urls\DateArchives;
 use WP_List_Table;
 
 // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- our own table, named by us; every value is prepared.
@@ -168,7 +169,9 @@ final class PagesTable extends WP_List_Table {
 		if ( '' !== $this->query['subtype'] ) {
 			$where .= 'home' === $this->query['subtype']
 				? " AND object_type = 'home'"
-				: $wpdb->prepare( ' AND object_subtype = %s', $this->query['subtype'] );
+				: ( 'month' === $this->query['subtype']
+					? " AND object_type = 'archive' AND object_subtype = 'month'"
+					: $wpdb->prepare( ' AND object_subtype = %s', $this->query['subtype'] ) );
 		}
 		if ( '' !== $this->query['s'] ) {
 			$where .= $wpdb->prepare( ' AND url LIKE %s', '%' . $wpdb->esc_like( $this->query['s'] ) . '%' );
@@ -235,7 +238,7 @@ final class PagesTable extends WP_List_Table {
 		if ( 'checked' === $this->query['orderby'] ) {
 			return 'local_checked ' . ( 'asc' === strtolower( $this->query['order'] ) ? 'ASC' : 'DESC' ) . ', id DESC';
 		}
-		return "FIELD( object_type, 'home', 'post', 'term' ), modified DESC, id DESC";
+		return "FIELD( object_type, 'home', 'post', 'term', 'archive' ), modified DESC, id DESC";
 	}
 
 	/**
@@ -311,6 +314,9 @@ final class PagesTable extends WP_List_Table {
 		foreach ( array_merge( get_post_types( array( 'public' => true ), 'objects' ), get_taxonomies( array( 'public' => true ), 'objects' ) ) as $type ) {
 			$out[ $type->name ] = $type->labels->name;
 		}
+		if ( DateArchives::enabled() ) {
+			$out['month'] = __( 'Month archive', 'performant-indexing-status' );
+		}
 		return $out;
 	}
 
@@ -333,11 +339,23 @@ final class PagesTable extends WP_List_Table {
 	protected function column_page( $item ): string {
 		$title = 'home' === $item['object_type']
 			? __( 'Home page', 'performant-indexing-status' )
-			: ( $this->titles[ $item['object_type'] . ':' . $item['object_id'] ] ?? '' );
+			: ( 'archive' === $item['object_type']
+				? $this->month_title( (int) $item['object_id'] )
+				: ( $this->titles[ $item['object_type'] . ':' . $item['object_id'] ] ?? '' ) );
 		if ( '' === $title ) {
 			$title = __( '(no title)', 'performant-indexing-status' );
 		}
 		return '<a href="' . esc_url( $item['url'] ) . '"><strong>' . esc_html( $title ) . '</strong></a><br><span class="perfindex-url">' . esc_html( $item['url'] ) . '</span>' . $this->row_actions_for( $item );
+	}
+
+	/**
+	 * The month as WordPress names it, from the row's id (year * 100 + month); no query.
+	 *
+	 * @param int $id For example 202612.
+	 */
+	private function month_title( int $id ): string {
+		$stamp = (int) gmmktime( 0, 0, 0, $id % 100, 1, intdiv( $id, 100 ) );
+		return (string) wp_date( 'F Y', $stamp, new \DateTimeZone( 'UTC' ) );
 	}
 
 	/**

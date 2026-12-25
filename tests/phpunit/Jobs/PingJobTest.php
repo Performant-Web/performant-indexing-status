@@ -354,4 +354,29 @@ class PingJobTest extends WP_UnitTestCase {
 		$this->assertCount( 1, $this->posts );
 		$this->assertSame( array( home_url( '/p2/' ) ), $this->posts[0] );
 	}
+
+	/**
+	 * F11 and Must never 3: a queued month row is sent only when its check says indexable.
+	 */
+	public function test_a_queued_month_row_is_sent_when_indexable_and_skipped_when_noindex(): void {
+		$month = fn( int $n, string $status ) => $this->row(
+			$n,
+			array(
+				'url'            => home_url( "/2026/{$n}/" ),
+				'object_type'    => 'archive',
+				'object_subtype' => 'month',
+				'object_id'      => 202600 + $n,
+				'local_status'   => $status,
+			)
+		);
+		$ok    = $month( 1, 'indexable' );
+		$no    = $month( 2, 'noindex' );
+
+		PingJob::batch();
+
+		$this->assertSame( array( home_url( '/2026/1/' ) ), $this->sent_urls() );
+		$this->assertSame( 'sent', Urls::find( $ok )['indexnow_state'] );
+		$this->assertSame( 'skipped', Urls::find( $no )['indexnow_state'] );
+		$this->assertSame( 'Not sent: Noindex', Urls::find( $no )['indexnow_detail'] );
+	}
 }

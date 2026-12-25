@@ -246,6 +246,34 @@ function perfindex_lab_seed_f9(): void {
 }
 
 /**
+ * Seed posts in three different months (SPEC §8b F11), so the Pages tab has three month archives to show.
+ * Every other published post is set to draft for the run (their ids are kept in an option), so the three are exact.
+ * Run with wp eval; perfindex_lab_unseed_months() undoes it.
+ */
+function perfindex_lab_seed_months(): void {
+	$others = get_posts( array( 'post_type' => 'post', 'post_status' => 'publish', 'numberposts' => -1, 'fields' => 'ids' ) );
+	update_option( 'perfindex_lab_months_drafted', $others, false );
+	foreach ( $others as $id ) {
+		wp_update_post( array( 'ID' => $id, 'post_status' => 'draft' ) );
+	}
+	foreach ( array( '2026-09-15 10:00:00', '2026-10-15 10:00:00', '2026-11-15 10:00:00' ) as $date ) {
+		$id = wp_insert_post( array( 'post_status' => 'publish', 'post_title' => 'Month post ' . substr( $date, 0, 7 ), 'post_date' => $date ) );
+		update_post_meta( $id, '_perfindex_lab_months', 1 );
+	}
+}
+
+/** Delete the month posts and publish again what perfindex_lab_seed_months() set to draft. */
+function perfindex_lab_unseed_months(): void {
+	foreach ( get_posts( array( 'post_type' => 'post', 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids', 'meta_key' => '_perfindex_lab_months' ) ) as $id ) {
+		wp_delete_post( $id, true );
+	}
+	foreach ( (array) get_option( 'perfindex_lab_months_drafted', array() ) as $id ) {
+		wp_update_post( array( 'ID' => (int) $id, 'post_status' => 'publish' ) );
+	}
+	delete_option( 'perfindex_lab_months_drafted' );
+}
+
+/**
  * Seed a ping log for the download spec (SPEC §8b F10): an entry sent to 2 URLs (200), one answered 403, and one
  * answered 400 with a detail that starts with `=`, so the CSV guard has something to neutralise. Run with wp eval.
  */
