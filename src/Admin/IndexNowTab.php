@@ -96,7 +96,8 @@ final class IndexNowTab {
 			echo '<p>' . esc_html( Log::empty_text() ) . '</p>';
 			return;
 		}
-		echo '<table class="widefat striped perfindex-log"><thead><tr>';
+		// A long address makes the table wider than a phone; scroll the table, not the page.
+		echo '<div class="perfindex-log-scroll" style="overflow-x:auto"><table class="widefat striped perfindex-log"><thead><tr>';
 		foreach ( array( __( 'Time', 'performant-indexing-status' ), __( 'Pages', 'performant-indexing-status' ), __( 'Result', 'performant-indexing-status' ), __( 'Code', 'performant-indexing-status' ), __( 'Time taken', 'performant-indexing-status' ) ) as $head ) {
 			echo '<th scope="col">' . esc_html( $head ) . '</th>';
 		}
@@ -105,7 +106,7 @@ final class IndexNowTab {
 		foreach ( $entries as $entry ) {
 			$this->render_entry( $entry, $format );
 		}
-		echo '</tbody></table>';
+		echo '</tbody></table></div>';
 		$this->render_pager( Log::total() );
 	}
 
