@@ -81,6 +81,13 @@ class IndexNowTabTest extends WP_UnitTestCase {
 		return (string) ob_get_clean();
 	}
 
+	public function test_log_table_scrolls_inside_its_own_box_on_a_narrow_screen(): void {
+		$this->pings( 1 );
+		$html = $this->html();
+		// A long address makes the table wider than a phone; the box keeps the page from scrolling sideways.
+		$this->assertMatchesRegularExpression( '#<div class="perfindex-log-scroll" style="overflow-x:auto"><table class="widefat striped perfindex-log">.*</table></div>#s', $html );
+	}
+
 	public function test_twenty_newest_by_id_and_a_page_link(): void {
 		$this->pings( 25 );
 		$html = $this->html();
