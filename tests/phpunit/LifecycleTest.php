@@ -405,6 +405,7 @@ class LifecycleTest extends WP_UnitTestCase {
 		set_transient( 'perfindex_google_token', 'x', 60 );
 		set_transient( 'perfindex_google_done', 'x', 60 );
 		set_transient( 'perfindex_robots', 'x', 60 );
+		set_transient( 'perfindex_log_error', 'x', 60 );
 		wp_schedule_single_event( time() + 60, 'perfindex_drain' );
 	}
 
