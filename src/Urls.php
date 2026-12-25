@@ -83,22 +83,52 @@ final class Urls {
 	}
 
 	/**
-	 * Whether a post has (or should have) a row.
+	 * Whether a post is published and of a tracked type, before any left-out rule.
 	 *
 	 * @param WP_Post $post The post.
 	 */
-	public static function post_is_tracked( WP_Post $post ): bool {
-		if ( 'publish' !== $post->post_status || ! in_array( $post->post_type, self::post_types(), true ) ) {
-			return false;
+	public static function post_is_public( WP_Post $post ): bool {
+		return 'publish' === $post->post_status && in_array( $post->post_type, self::post_types(), true );
+	}
+
+	/**
+	 * Whether a URL is left out of tracking: by the owner's path patterns, then by the filter (SPEC F9).
+	 *
+	 * @param string $url The URL.
+	 */
+	public static function left_out( string $url ): bool {
+		if ( SkipPatterns::matches( $url ) ) {
+			return true;
 		}
-		$url = (string) get_permalink( $post );
 		/**
 		 * Filters whether a URL is left out of tracking.
 		 *
 		 * @param bool   $skip Whether to skip it.
 		 * @param string $url  The URL.
 		 */
-		return '' !== $url && ! apply_filters( 'perfindex_skip_url', false, $url );
+		return (bool) apply_filters( 'perfindex_skip_url', false, $url );
+	}
+
+	/**
+	 * Whether a post has (or should have) a row.
+	 *
+	 * @param WP_Post $post The post.
+	 */
+	public static function post_is_tracked( WP_Post $post ): bool {
+		if ( ! self::post_is_public( $post ) ) {
+			return false;
+		}
+		$url = (string) get_permalink( $post );
+		return '' !== $url && ! self::left_out( $url );
+	}
+
+	/**
+	 * Whether a public post is left out by a path pattern (not by the filter).
+	 *
+	 * @param WP_Post $post The post.
+	 */
+	public static function post_left_out_by_pattern( WP_Post $post ): bool {
+		return self::post_is_public( $post ) && SkipPatterns::matches( (string) get_permalink( $post ) );
 	}
 
 	/**
@@ -193,6 +223,16 @@ final class Urls {
 	}
 
 	/**
+	 * Delete a row outright: no removal ping, nothing queued, its log entries stay (SPEC F9).
+	 *
+	 * @param int $id Row id.
+	 */
+	public static function delete( int $id ): void {
+		global $wpdb;
+		$wpdb->delete( Lifecycle::table(), array( 'id' => $id ) );
+	}
+
+	/**
 	 * How many rows are not gone.
 	 */
 	public static function count_tracked(): int {
@@ -280,7 +320,9 @@ final class Urls {
 					self::track_post( $post, false, true );
 				} else {
 					$row = self::find_by_object( 'post', $post->ID );
-					if ( $row && ! (int) $row['gone'] ) {
+					if ( $row && self::post_left_out_by_pattern( $post ) ) {
+						self::delete( (int) $row['id'] );
+					} elseif ( $row && ! (int) $row['gone'] ) {
 						self::mark_gone( (int) $row['id'] );
 					}
 				}
@@ -323,9 +365,12 @@ final class Urls {
 			return;
 		}
 		self::guard(
-			static function () use ( $term_id ): void {
+			static function () use ( $term_id, $taxonomy ): void {
 				$row = self::find_by_object( 'term', (int) $term_id );
-				if ( $row ) {
+				$url = $row ? get_term_link( (int) $term_id, $taxonomy ) : '';
+				if ( $row && is_string( $url ) && SkipPatterns::matches( $url ) ) {
+					self::delete( (int) $row['id'] );
+				} elseif ( $row ) {
 					self::update( (int) $row['id'], array( 'modified' => self::now() ) + Queue::fields() + self::recheck_fields() );
 				}
 			}

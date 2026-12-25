@@ -10,6 +10,7 @@ namespace Performant\IndexingStatus\Tests;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\Status;
 use Performant\IndexingStatus\Urls;
+use Performant\IndexingStatus\SkipPatterns;
 use WP_UnitTestCase;
 
 // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL -- reading our own table in tests.
@@ -335,5 +336,71 @@ class UrlsTest extends WP_UnitTestCase {
 		$this->assertCount( 1, $rows );
 		$this->assertStringStartsWith( 'http://example.org/', $rows[0]['url'] );
 		$this->assertSame( 0, $this->http );
+	}
+
+	/**
+	 * Store patterns for a test.
+	 *
+	 * @param string $text Pattern text.
+	 */
+	private function patterns( string $text ): void {
+		update_option( SkipPatterns::OPTION, $text, false );
+		SkipPatterns::reset();
+	}
+
+	/**
+	 * F9: a post on a matched path gets no row, no request; a slug change into one deletes the row.
+	 */
+	public function test_patterns_leave_posts_out(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		update_option( 'perfindex_indexnow_on', 1 );
+		$this->patterns( "/cart\n" );
+		$this->make( 'post', 'publish', '', 'cart' );
+		$this->assertCount( 0, $this->rows() );
+		$id = $this->make( 'post', 'publish', '', 'fine' );
+		$this->assertCount( 1, $this->rows() );
+		$this->change( $id, 'post_name', 'cart-new' );
+		$this->assertCount( 0, $this->rows() );
+		$this->assertSame( 0, $this->http );
+		$this->assertFalse( wp_next_scheduled( 'perfindex_indexnow_drain' ) );
+		$this->patterns( '' );
+	}
+
+	/**
+	 * F9: the filter still leaves a URL out when no pattern matches.
+	 */
+	public function test_filter_still_skips_with_patterns_stored(): void {
+		$this->patterns( "/nothing-here/\n" );
+		add_filter( 'perfindex_skip_url', '__return_true' );
+		$this->make();
+		remove_filter( 'perfindex_skip_url', '__return_true' );
+		$this->assertCount( 0, $this->rows() );
+		$this->patterns( '' );
+	}
+
+	/**
+	 * F9: a save costs at most 5 queries of ours with 100 patterns stored.
+	 */
+	public function test_query_budget_with_patterns(): void {
+		$lines = array();
+		for ( $i = 0; $i < 100; $i++ ) {
+			$lines[] = "/skip-$i/";
+		}
+		$this->patterns( implode( "\n", $lines ) );
+		$id    = $this->make();
+		$count = 0;
+		$table = Lifecycle::table();
+		$spy   = function ( $sql ) use ( &$count, $table ) {
+			if ( false !== strpos( $sql, $table ) ) {
+				++$count;
+			}
+			return $sql;
+		};
+		add_filter( 'query', $spy );
+		$this->change( $id, 'post_title', 'Again' );
+		remove_filter( 'query', $spy );
+		$this->assertGreaterThan( 0, $count );
+		$this->assertLessThanOrEqual( 5, $count );
+		$this->patterns( '' );
 	}
 }
