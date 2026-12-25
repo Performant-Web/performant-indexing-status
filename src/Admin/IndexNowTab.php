@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 use Performant\IndexingStatus\Core\Screen as Shell;
 use Performant\IndexingStatus\IndexNow\Key;
 use Performant\IndexingStatus\IndexNow\Log;
+use Performant\IndexingStatus\IndexNow\LogExport;
 use Performant\IndexingStatus\IndexNow\Queue;
 use Performant\IndexingStatus\Lifecycle;
 
@@ -91,7 +92,9 @@ final class IndexNowTab {
 	 */
 	private function render_log(): void {
 		echo '<h2>' . esc_html__( 'Log', 'performant-indexing-status' ) . '</h2>';
+		$this->render_log_error();
 		$entries = Log::entries( $this->page );
+		$this->render_download( (bool) $entries );
 		if ( ! $entries ) {
 			echo '<p>' . esc_html( Log::empty_text() ) . '</p>';
 			return;
@@ -108,6 +111,33 @@ final class IndexNowTab {
 		}
 		echo '</tbody></table></div>';
 		$this->render_pager( Log::total() );
+	}
+
+	/**
+	 * The download: a plain link when there is something to download (it works without JavaScript), a disabled
+	 * button when not, because a link cannot be disabled (SPEC F10).
+	 *
+	 * @param bool $has_entries Whether the log has any entries.
+	 */
+	private function render_download( bool $has_entries ): void {
+		$label = __( 'Download log (CSV)', 'performant-indexing-status' );
+		if ( $has_entries ) {
+			echo '<p><a class="button" href="' . esc_url( LogExport::url() ) . '">' . esc_html( $label ) . '</a></p>';
+			return;
+		}
+		echo '<p><button type="button" class="button" disabled>' . esc_html( $label ) . '</button></p>';
+	}
+
+	/**
+	 * A failed download says why here, once: the message is kept for 60 seconds by LogExport.
+	 */
+	private function render_log_error(): void {
+		$error = get_transient( LogExport::ERROR );
+		if ( false === $error ) {
+			return;
+		}
+		delete_transient( LogExport::ERROR );
+		echo '<div class="notice notice-error inline"><p>' . esc_html( (string) $error ) . '</p></div>';
 	}
 
 	/**

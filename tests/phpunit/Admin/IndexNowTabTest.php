@@ -12,6 +12,7 @@ use Performant\IndexingStatus\Admin\Screen;
 use Performant\IndexingStatus\Core\Events;
 use Performant\IndexingStatus\IndexNow\Key;
 use Performant\IndexingStatus\IndexNow\Log;
+use Performant\IndexingStatus\IndexNow\LogExport;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\Status;
 use WP_UnitTestCase;
@@ -158,5 +159,28 @@ class IndexNowTabTest extends WP_UnitTestCase {
 		);
 		$this->expectExceptionMessage( '403' );
 		Screen::render();
+	}
+
+	public function test_download_link_with_a_nonce_when_there_are_entries(): void {
+		$this->pings( 1 );
+		$html = $this->html();
+		$this->assertMatchesRegularExpression( '#<a class="button" href="[^"]*admin-post\.php\?action=perfindex_download_log(?:&amp;|&\#038;)_wpnonce=[a-f0-9]+">Download log \(CSV\)</a>#', $html );
+		preg_match( '#_wpnonce=([a-f0-9]+)#', $html, $match );
+		$this->assertNotFalse( wp_verify_nonce( $match[1], LogExport::ACTION ) );
+	}
+
+	public function test_download_button_is_disabled_with_no_entries(): void {
+		$html = $this->html();
+		$this->assertStringContainsString( '<button type="button" class="button" disabled>Download log (CSV)</button>', $html );
+		$this->assertStringNotContainsString( 'admin-post.php', $html );
+	}
+
+	public function test_log_error_notice_shows_once_then_is_gone(): void {
+		set_transient( LogExport::ERROR, 'The log could not be read: boom', 60 );
+		$html = $this->html();
+		$this->assertSame( 1, substr_count( $html, 'The log could not be read: boom' ) );
+		$this->assertStringContainsString( '<div class="notice notice-error inline"><p>The log could not be read: boom</p></div>', $html );
+		$this->assertFalse( get_transient( LogExport::ERROR ) );
+		$this->assertStringNotContainsString( 'could not be read', $this->html() );
 	}
 }
