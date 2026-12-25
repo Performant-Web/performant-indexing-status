@@ -678,4 +678,17 @@ class CliTest extends WP_UnitTestCase {
 		global $wpdb;
 		return (string) $wpdb->get_var( $wpdb->prepare( 'SELECT google_reason FROM ' . Lifecycle::table() . ' WHERE id = %d', $id ) );
 	}
+
+	public function test_list_shows_month_in_the_type_column_for_an_archive_row(): void {
+		$this->row(
+			array(
+				'object_type'    => 'archive',
+				'object_subtype' => 'month',
+				'object_id'      => 202612,
+			)
+		);
+		$this->exit_code( fn() => ( new Cli() )->list_( array(), array( 'format' => 'csv' ) ) );
+		$rows = $this->csv();
+		$this->assertSame( 'month', $rows[1][1] );
+	}
 }

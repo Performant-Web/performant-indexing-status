@@ -320,4 +320,25 @@ class QueueTest extends WP_UnitTestCase {
 		update_option( \Performant\IndexingStatus\SkipPatterns::OPTION, '', false );
 		\Performant\IndexingStatus\SkipPatterns::reset();
 	}
+
+	/**
+	 * F11: a save never queues its month's row; the owner's action does.
+	 */
+	public function test_a_save_leaves_the_month_row_alone_and_the_action_queues_it(): void {
+		update_option( 'perfindex_indexnow_on', 1 );
+		$month = Urls::insert(
+			array(
+				'url'            => get_month_link( 2026, 12 ),
+				'object_type'    => 'archive',
+				'object_subtype' => 'month',
+				'object_id'      => 202612,
+			)
+		);
+		self::factory()->post->create( array( 'post_date' => '2026-12-05 10:00:00' ) );
+		$this->assertSame( 'none', Urls::find( $month )['indexnow_state'] );
+
+		$this->assertSame( 1, Queue::rows( array( $month ) ) );
+		$this->assert_queued( Urls::find( $month ) );
+		$this->assertSame( 0, $this->http );
+	}
 }
