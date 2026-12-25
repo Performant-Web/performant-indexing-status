@@ -244,3 +244,21 @@ function perfindex_lab_seed_f9(): void {
 	wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Checkout', 'post_name' => 'checkout', 'post_parent' => $cart ) );
 	wp_insert_post( array( 'post_status' => 'publish', 'post_title' => 'News post', 'tags_input' => array( 'news' ) ) );
 }
+
+/**
+ * Seed a ping log for the download spec (SPEC §8b F10): an entry sent to 2 URLs (200), one answered 403, and one
+ * answered 400 with a detail that starts with `=`, so the CSV guard has something to neutralise. Run with wp eval.
+ */
+function perfindex_lab_seed_log(): void {
+	$write = static function ( string $result, string $message, array $urls, ?int $code, string $detail = '' ): void {
+		$data = array( 'count' => count( $urls ), 'first_url' => $urls[0], 'ms' => 12 );
+		if ( '' !== $detail ) {
+			$data['detail'] = $detail;
+		}
+		$id = \Performant\IndexingStatus\Core\Events::record( \Performant\IndexingStatus\IndexNow\Log::KIND, $result, $message, $data, $code );
+		\Performant\IndexingStatus\IndexNow\Log::attach( $id, $urls );
+	};
+	$write( 'ok', 'POST api.indexnow.org: 200', array( 'https://lab.test/log-a/', 'https://lab.test/log-b/' ), 200 );
+	$write( 'failed', 'POST api.indexnow.org: 403', array( 'https://lab.test/log-c/' ), 403 );
+	$write( 'failed', 'POST api.indexnow.org: 400', array( 'https://lab.test/log-d/' ), 400, '=1+1' );
+}
