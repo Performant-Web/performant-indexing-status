@@ -5,7 +5,8 @@
  *   wp eval-file tests/fixtures/urls/seed.php [<rows>]   (default 20000; wp eval-file takes no --flags of its own)
  *
  * Empties the table first. A realistic mix: the home row, posts by `modified`
- * newest first, 5% terms, local statuses spread over the nine values, 10% with
+ * newest first, 5% terms, 5% month archive rows (after the terms, SPEC §10b), and 100 skip patterns
+ * that match none of the rows, with the left-out count in the state, local statuses spread over the nine values, 10% with
  * a Google result, 2% queued for IndexNow. Post rows point at the newest real posts when there are any (title lookups). Posts are not created here: the
  * inventory measurement makes them with `wp post generate` (see bin/check).
  *
@@ -33,12 +34,17 @@ $perfindex_values = array();
 for ( $perfindex_i = 0; $perfindex_i < $perfindex_rows; $perfindex_i++ ) {
 	$perfindex_home = 0 === $perfindex_i;
 	$perfindex_term = ! $perfindex_home && 0 === $perfindex_i % 20; // 5%.
+	// 5% archives, after the terms: every 20th row (offset 7) of the second half.
+	$perfindex_arch = ! $perfindex_home && ! $perfindex_term && $perfindex_i > $perfindex_rows / 2 && 7 === $perfindex_i % 20;
 	if ( $perfindex_home ) {
 		$perfindex_url = home_url( '/' );
 		$perfindex_row = array( 'home', '' );
 	} elseif ( $perfindex_term ) {
 		$perfindex_url = home_url( "/category/fixture-$perfindex_i/" );
 		$perfindex_row = array( 'term', 'category' );
+	} elseif ( $perfindex_arch ) {
+		$perfindex_url = home_url( "/2000/$perfindex_i/" );
+		$perfindex_row = array( 'archive', 'month' );
 	} else {
 		$perfindex_url = home_url( "/fixture-post-$perfindex_i/" );
 		$perfindex_row = array( 'post', 'post' );
@@ -49,7 +55,7 @@ for ( $perfindex_i = 0; $perfindex_i < $perfindex_rows; $perfindex_i++ ) {
 		$perfindex_url,
 		$perfindex_row[0],
 		$perfindex_row[1],
-		$perfindex_home ? 0 : ( $perfindex_term ? 1 : ( $perfindex_ids[ $perfindex_i % max( 1, count( $perfindex_ids ) ) ] ?? 2000000 + $perfindex_i ) ),
+		$perfindex_home ? 0 : ( $perfindex_term || $perfindex_arch ? 1 : ( $perfindex_ids[ $perfindex_i % max( 1, count( $perfindex_ids ) ) ] ?? 2000000 + $perfindex_i ) ),
 		gmdate( 'Y-m-d H:i:s', $perfindex_now - $perfindex_i * 60 ), // Newest first.
 		$perfindex_home ? 'indexable' : $perfindex_statuses[ $perfindex_i % count( $perfindex_statuses ) ],
 		0 === $perfindex_i % 50 && ! $perfindex_home ? 'queued' : 'none' // 2%.
@@ -61,6 +67,14 @@ foreach ( array_chunk( $perfindex_values, 1000 ) as $perfindex_chunk ) {
 }
 // 10% with a Google result.
 $wpdb->query( "UPDATE {$perfindex_table} SET google_verdict = 'pass', google_reason = 'crawled', google_checked = modified WHERE id % 10 = 0" );
+
+// 100 patterns, none matching the home page or any seeded URL; the screen reads the left-out count from the state.
+$perfindex_patterns = array();
+for ( $perfindex_p = 1; $perfindex_p <= 100; $perfindex_p++ ) {
+	$perfindex_patterns[] = "/no-such-section-$perfindex_p/*";
+}
+update_option( 'perfindex_skip_patterns', implode( "\n", $perfindex_patterns ), false );
+Status::update_state( array( 'left_out_by_patterns' => 0 ) );
 
 Status::forget_counts();
 echo "Seeded {$perfindex_rows} rows.\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CLI.

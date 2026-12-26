@@ -1,6 +1,6 @@
 import { request as playwrightRequest, type APIRequestContext } from '@playwright/test';
 import { test, expect, type RequestUtils } from '@wordpress/e2e-test-utils-playwright';
-import { perfHarness, perfSamples } from '../utils/debug-log';
+import { testsCli, perfHarness, perfSamples } from '../utils/debug-log';
 
 // Org pain suite, frontend-zero (QUALITY §3 and §5, SPEC §10): five front-end URLs, each
 // requested 50 times with the plugin inactive and 50 times active (in alternating rounds),
@@ -104,11 +104,15 @@ test.describe( 'Org pain suite: nothing added to the front end', () => {
 		pageId = page.id;
 		const category = ( await requestUtils.rest( { path: '/wp/v2/categories/1' } ) ) as { link: string };
 		frontEnd = [ '/', pathOf( post.link ), pathOf( page.link ), pathOf( category.link ), '/?p=999999999' ];
+		// v0.2 data present: patterns saved and archive rows. With the pattern option autoloaded off, a front-end
+		// read of it would show as an added query, so +0 queries also proves it is not read there.
+		testsCli( 'wp eval-file wp-content/plugins/performant-indexing-status/tests/e2e/fixtures/v02-data.php' );
 		perfHarness( 'on' );
 	} );
 
 	test.afterAll( async ( { requestUtils } ) => {
 		perfHarness( 'off' );
+		testsCli( 'wp eval-file wp-content/plugins/performant-indexing-status/tests/e2e/fixtures/v02-data.php clear' );
 		await requestUtils.rest( { method: 'PUT', path: `/wp/v2/plugins/${ PLUGIN }`, data: { status: 'active' } } );
 		await requestUtils.rest( { method: 'DELETE', path: `/wp/v2/posts/${ postId }`, params: { force: true } } );
 		await requestUtils.rest( { method: 'DELETE', path: `/wp/v2/pages/${ pageId }`, params: { force: true } } );

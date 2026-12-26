@@ -76,10 +76,19 @@ function perfindex_error_suffix( string $error ): string {
 $perfindex_ok = true;
 switch ( $perfindex_job ) {
 	case 'inventory':
+		// SPEC §10b: 100 patterns (none matching) are matched against every URL of the batch.
+		update_option( 'perfindex_skip_patterns', implode( "\n", array_map( static fn( $n ) => "/no-such-section-$n/*", range( 1, 100 ) ) ), false );
+		\Performant\IndexingStatus\SkipPatterns::reset();
 		// Zero handled means nothing was measured, so it fails even though it is fast.
 		list( $perfindex_n, $perfindex_secs, $perfindex_err ) = perfindex_measure_batch( 'inventory' );
 		$perfindex_ok = $perfindex_n > 0 && $perfindex_n <= InventoryJob::BATCH && $perfindex_secs <= 20 && '' === $perfindex_err;
-		echo "inventory batch: $perfindex_n rows (500), " . round( $perfindex_secs, 2 ) . " s (20)" . perfindex_error_suffix( $perfindex_err ) . "\n";
+		echo "inventory batch with 100 patterns: $perfindex_n rows (500), " . round( $perfindex_secs, 2 ) . " s (20)" . perfindex_error_suffix( $perfindex_err ) . "\n";
+		if ( $perfindex_n > InventoryJob::BATCH ) {
+			echo 'FAIL: inventory rows per batch over budget by ' . ( $perfindex_n - InventoryJob::BATCH ) . "\n";
+		}
+		if ( $perfindex_secs > 20 ) {
+			echo 'FAIL: inventory batch time over budget by ' . round( $perfindex_secs - 20, 2 ) . " s\n";
+		}
 		break;
 	case 'local':
 		LocalCheckJob::$interval                              = 1.0;
@@ -126,6 +135,12 @@ switch ( $perfindex_job ) {
 		$perfindex_rows   = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$perfindex_table}" ); // phpcs:ignore WordPress.DB
 		$perfindex_budget = $perfindex_rows > 5000 ? 0.6 : 0.3;
 		$perfindex_ok     = $perfindex_q - $perfindex_base <= 8 && $perfindex_secs <= $perfindex_budget;
+		if ( $perfindex_q - $perfindex_base > 8 ) {
+			echo 'FAIL: screen queries over budget by ' . ( $perfindex_q - $perfindex_base - 8 ) . "\n";
+		}
+		if ( $perfindex_secs > $perfindex_budget ) {
+			echo 'FAIL: screen time over budget by ' . round( ( $perfindex_secs - $perfindex_budget ) * 1000 ) . " ms\n";
+		}
 		echo "Pages tab at $perfindex_rows rows: " . round( $perfindex_secs * 1000 ) . " ms ({$perfindex_budget} s), " . ( $perfindex_q - $perfindex_base ) . " queries (8)\n";
 		break;
 	default:

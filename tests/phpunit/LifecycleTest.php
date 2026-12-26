@@ -457,4 +457,69 @@ class LifecycleTest extends WP_UnitTestCase {
 		}
 		return $hooks;
 	}
+
+	/**
+	 * Upgrading from v0.1 keeps its promises: a v0.1 site upgrades with every row and result unchanged, gets no archive
+	 * row, schedules nothing and makes no request; the archive rows come with the next inventory.
+	 */
+	public function test_an_upgrade_from_v0_1_keeps_every_row_and_adds_archives_only_at_the_next_inventory() {
+		Lifecycle::activate();
+		global $wpdb;
+		$table = $this->table();
+		$wpdb->query( "DELETE FROM {$table}" ); // phpcs:ignore WordPress.DB
+		$rows = array(
+			array( 'home', '', 0, 'indexable', 'pass', 'sent' ),
+			array( 'post', 'post', 11, 'indexable', 'pass', 'queued' ),
+			array( 'post', 'page', 12, 'noindex', null, 'none' ),
+			array( 'term', 'category', 3, 'redirect', 'fail', 'failed' ),
+		);
+		foreach ( $rows as $n => $row ) {
+			$url = home_url( "/v01-$n/" );
+			$wpdb->insert( // phpcs:ignore WordPress.DB
+				$table,
+				array(
+					'url_hash'       => md5( $url ),
+					'url'            => $url,
+					'object_type'    => $row[0],
+					'object_subtype' => $row[1],
+					'object_id'      => $row[2],
+					'local_status'   => $row[3],
+					'google_verdict' => $row[4],
+					'indexnow_state' => $row[5],
+				)
+			);
+		}
+		$before = $wpdb->get_results( "SELECT * FROM {$table} ORDER BY id", ARRAY_A ); // phpcs:ignore WordPress.DB
+		update_option( Lifecycle::VERSION_OPTION, 1 );
+		delete_option( 'perfindex_skip_patterns' );
+
+		$requests = 0;
+		$spy      = static function ( $pre ) use ( &$requests ) {
+			++$requests;
+			return $pre;
+		};
+		add_filter( 'pre_http_request', $spy );
+		$cron = _get_cron_array();
+		Lifecycle::maybe_upgrade();
+		remove_filter( 'pre_http_request', $spy );
+
+		$this->assertSame( '1', (string) get_option( Lifecycle::VERSION_OPTION ), 'DB_VERSION stays 1' );
+		$this->assertSame( 1, Lifecycle::DB_VERSION );
+		$this->assertSame( $before, $wpdb->get_results( "SELECT * FROM {$table} ORDER BY id", ARRAY_A ) ); // phpcs:ignore WordPress.DB
+		$this->assertSame( 0, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE object_type = 'archive'" ) ); // phpcs:ignore WordPress.DB
+		$this->assertSame( 0, $requests );
+		$this->assertSame( $cron, _get_cron_array() );
+
+		self::factory()->post->create( array( 'post_date' => '2026-12-05 10:00:00' ) );
+		\Performant\IndexingStatus\Core\Jobs::register(
+			'inventory',
+			array(
+				'callback'   => array( \Performant\IndexingStatus\Jobs\InventoryJob::class, 'batch' ),
+				'time_limit' => 20,
+			)
+		);
+		\Performant\IndexingStatus\Core\Jobs::start( 'inventory' );
+		while ( \Performant\IndexingStatus\Core\Jobs::run_batch( 'inventory' ) ) {} // phpcs:ignore
+		$this->assertGreaterThan( 0, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE object_type = 'archive'" ) ); // phpcs:ignore WordPress.DB
+	}
 }

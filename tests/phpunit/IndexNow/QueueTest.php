@@ -341,4 +341,79 @@ class QueueTest extends WP_UnitTestCase {
 		$this->assert_queued( Urls::find( $month ) );
 		$this->assertSame( 0, $this->http );
 	}
+
+	/**
+	 * Must never 3, v0.2: one drain run over a pattern-left-out URL and a noindex archive row sends neither.
+	 */
+	public function test_a_drain_run_never_sends_a_left_out_url_or_a_noindex_archive(): void {
+		$this->set_permalink_structure( '/%postname%/' );
+		update_option( 'perfindex_indexnow_on', 1 );
+		update_option( 'blog_public', '1' );
+		\Performant\IndexingStatus\IndexNow\Key::ensure();
+		$sent = array();
+		add_filter(
+			'pre_http_request',
+			static function ( $pre, $args, $url ) use ( &$sent ) {
+				if ( \Performant\IndexingStatus\IndexNow\Sender::ENDPOINT === $url ) {
+					$sent = array_merge( $sent, (array) json_decode( (string) $args['body'], true )['urlList'] );
+				}
+				return $pre;
+			},
+			5,
+			3
+		);
+		$id   = self::factory()->post->create( array( 'post_name' => 'left-out-by-pattern' ) );
+		$post = $this->post_row( $id );
+		Urls::update(
+			(int) $post['id'],
+			array(
+				'indexnow_state'  => 'queued',
+				'indexnow_queued' => '2026-01-01 00:00:00',
+				'local_status'    => 'indexable',
+				'local_checked'   => '2026-01-01 00:00:00',
+				'recheck'         => 0,
+			)
+		);
+		update_option( \Performant\IndexingStatus\SkipPatterns::OPTION, "/left-out-by-pattern/\n", false );
+		\Performant\IndexingStatus\SkipPatterns::reset();
+		Jobs::register(
+			'inventory',
+			array(
+				'callback'   => array( InventoryJob::class, 'batch' ),
+				'time_limit' => 20,
+			)
+		);
+		Jobs::start( 'inventory' );
+		while ( Jobs::run_batch( 'inventory' ) ) {} // phpcs:ignore
+		$this->assertSame( array(), $this->rows( "object_type = 'post' AND object_id = $id" ), 'the inventory deletes the left-out row' );
+
+		$archive_url = get_month_link( 2026, 12 );
+		// The inventory may have made this month's row already: take it, or add it, then queue it by hand.
+		$found = $this->rows( 'object_id = 202612' );
+		$month = $found ? (int) $found[0]['id'] : Urls::insert(
+			array(
+				'url'            => $archive_url,
+				'object_type'    => 'archive',
+				'object_subtype' => 'month',
+				'object_id'      => 202612,
+			)
+		);
+		Urls::update(
+			$month,
+			array(
+				'local_status'    => 'noindex',
+				'local_checked'   => '2026-01-01 00:00:00',
+				'recheck'         => 0,
+				'indexnow_state'  => 'queued',
+				'indexnow_queued' => '2026-01-01 00:00:00',
+			)
+		);
+		\Performant\IndexingStatus\Jobs\Drain::run();
+
+		$this->assertNotContains( get_permalink( $id ), $sent );
+		$this->assertNotContains( $archive_url, $sent );
+		$this->assertSame( 'skipped', $this->rows( 'object_id = 202612' )[0]['indexnow_state'] );
+		update_option( \Performant\IndexingStatus\SkipPatterns::OPTION, '', false );
+		\Performant\IndexingStatus\SkipPatterns::reset();
+	}
 }
