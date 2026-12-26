@@ -54,13 +54,15 @@ test.describe( 'Org pain suite: lifecycle', () => {
 		seedV02Data();
 		wpCli( 'option update perfindex_google_key fixture-not-a-key' );
 		wpCli( 'option update perfindex_keep_data 1' );
+		// Without this, the check below would pass even if the key was never stored.
+		expect( wpCli( 'option get perfindex_google_key' ), 'the Google key is stored before uninstall' ).toContain( 'fixture-not-a-key' );
 
 		await setPluginStatus( requestUtils, 'inactive' );
 		expect( wpCli( 'plugin uninstall performant-indexing-status --skip-delete' ) ).toContain( 'Success' );
 
 		const left = leftovers();
 		expect( left.filter( ( item ) => item.startsWith( 'table:' ) ).length, 'the URL table and the log stay' ).toBe( 2 );
-		expect( left.join( ',' ), 'the Google key is gone' ).not.toContain( 'perfindex_google_key' );
+		expect( wpCli( 'option get perfindex_google_key' ), 'the Google key is gone after uninstall' ).not.toContain( 'fixture-not-a-key' );
 
 		// Clean up: untick Keep data and uninstall again.
 		wpCli( 'option delete perfindex_keep_data' );

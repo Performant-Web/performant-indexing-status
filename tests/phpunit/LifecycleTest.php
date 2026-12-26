@@ -501,7 +501,6 @@ class LifecycleTest extends WP_UnitTestCase {
 		add_filter( 'pre_http_request', $spy );
 		$cron = _get_cron_array();
 		Lifecycle::maybe_upgrade();
-		remove_filter( 'pre_http_request', $spy );
 
 		$this->assertSame( '1', (string) get_option( Lifecycle::VERSION_OPTION ), 'DB_VERSION stays 1' );
 		$this->assertSame( 1, Lifecycle::DB_VERSION );
@@ -509,6 +508,18 @@ class LifecycleTest extends WP_UnitTestCase {
 		$this->assertSame( 0, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE object_type = 'archive'" ) ); // phpcs:ignore WordPress.DB
 		$this->assertSame( 0, $requests );
 		$this->assertSame( $cron, _get_cron_array() );
+
+		// SPEC §11: the upgrade is followed by an admin page load, which must leave every row and result as they were.
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		ob_start();
+		\Performant\IndexingStatus\Admin\Screen::render();
+		ob_end_clean();
+		remove_filter( 'pre_http_request', $spy );
+
+		$this->assertSame( $before, $wpdb->get_results( "SELECT * FROM {$table} ORDER BY id", ARRAY_A ), 'The admin load changes no row or result.' ); // phpcs:ignore WordPress.DB
+		$this->assertSame( 0, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE object_type = 'archive'" ), 'The admin load adds no archive row.' ); // phpcs:ignore WordPress.DB
+		$this->assertSame( 0, $requests, 'The admin load makes no request.' );
+		$this->assertSame( $cron, _get_cron_array(), 'The admin load schedules nothing.' );
 
 		self::factory()->post->create( array( 'post_date' => '2026-12-05 10:00:00' ) );
 		\Performant\IndexingStatus\Core\Jobs::register(
