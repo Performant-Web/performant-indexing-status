@@ -34,7 +34,10 @@ const CALLS: Array< [ string, Method ] > = [
 ];
 const REST: string[] = [ INDEX, ...new Set( CALLS.map( ( [ route ] ) => route ) ) ].sort();
 const AJAX: string[] = [];
-const ADMIN_POST: string[] = [];
+// The admin-post.php actions of ours, as the probe lists their hooks: the IndexNow log download (#170, F10),
+// with a hook for logged-in users and one for logged-out requests.
+const DOWNLOAD = 'perfindex_download_log';
+const ADMIN_POST: string[] = [ `admin_post_nopriv_${ DOWNLOAD }`, `admin_post_${ DOWNLOAD }` ];
 
 const SUBSCRIBER = 'perfindex-e2e-subscriber';
 const SUBSCRIBER_PASSWORD = 'perfindex-e2e-password';
@@ -55,6 +58,18 @@ function snapshot(): string {
 		wpCli( 'option get perfindex_google_property' ),
 		wpCli( "option list --search='perfindex_job_*' --field=option_name" ),
 	].join( '|' );
+}
+
+/** A request to our admin-post.php action; a refusal is a 403 and never a CSV. */
+async function download( context: APIRequestContext, nonce?: string ) {
+	const query = nonce === undefined ? '' : `&_wpnonce=${ nonce }`;
+	return context.get( `/wp-admin/admin-post.php?action=${ DOWNLOAD }${ query }`, { maxRedirects: 0 } );
+}
+
+async function expectRefused( response: Awaited< ReturnType< typeof download > >, who: string ) {
+	expect( response.status(), who ).toBe( 403 );
+	expect( response.headers()[ 'content-type' ] ?? '', `${ who }: no file` ).not.toContain( 'text/csv' );
+	expect( response.headers()[ 'content-disposition' ] ?? '', `${ who }: no attachment` ).toBe( '' );
 }
 
 async function send( context: APIRequestContext, route: string, method: Method, nonce?: string ) {
@@ -115,6 +130,31 @@ test.describe( 'Org pain suite: our entry points', () => {
 				expect( [ 401, 403 ], `administrator without a valid nonce, ${ method } ${ route }` ).toContain( status );
 			}
 		}
+
+		expect( snapshot(), 'the refused requests changed nothing' ).toBe( before );
+	} );
+
+	test( 'the log download refuses anonymous users, subscribers and a missing or wrong nonce', async ( { page, browser, playwright, baseURL } ) => {
+		const before = snapshot();
+
+		// Anonymous: the nopriv hook answers 403, with or without a nonce.
+		const anonymous = await playwright.request.newContext( { baseURL, storageState: { cookies: [], origins: [] } } );
+		await expectRefused( await download( anonymous ), 'anonymous, no nonce' );
+		await expectRefused( await download( anonymous, 'wrong-nonce' ), 'anonymous, wrong nonce' );
+		await anonymous.dispose();
+
+		// A subscriber, with a valid nonce for this action of their own.
+		const subscriberContext = await browser.newContext( { storageState: { cookies: [], origins: [] } } );
+		await submitLoginForm( await subscriberContext.newPage(), SUBSCRIBER, SUBSCRIBER_PASSWORD );
+		const own = await subscriberContext.request.get( `/wp-admin/admin-ajax.php?action=e2e_security_probe&nonce_for=${ DOWNLOAD }` );
+		const nonce = ( ( await own.json() ) as Probe ).nonce;
+		expect( nonce, "the subscriber's own nonce for the download" ).not.toBe( '' );
+		await expectRefused( await download( subscriberContext.request, nonce ), 'subscriber with a valid nonce' );
+		await subscriberContext.close();
+
+		// The administrator with no nonce, and with a wrong one.
+		await expectRefused( await download( page.request ), 'administrator, no nonce' );
+		await expectRefused( await download( page.request, 'wrong-nonce' ), 'administrator, wrong nonce' );
 
 		expect( snapshot(), 'the refused requests changed nothing' ).toBe( before );
 	} );
