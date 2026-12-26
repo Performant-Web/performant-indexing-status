@@ -8,7 +8,9 @@
 namespace Performant\IndexingStatus\Tests\Jobs;
 
 use Performant\IndexingStatus\Core\Jobs;
+use Performant\IndexingStatus\IndexNow\Key;
 use Performant\IndexingStatus\Jobs\InventoryJob;
+use Performant\IndexingStatus\Jobs\PingJob;
 use Performant\IndexingStatus\Lifecycle;
 use Performant\IndexingStatus\Status;
 use Performant\IndexingStatus\Urls;
@@ -21,6 +23,11 @@ use WP_UnitTestCase;
  * Covers Jobs\InventoryJob.
  */
 class InventoryJobTest extends WP_UnitTestCase {
+
+	/**
+	 * A post date in 2026-11: the posts the counts depend on use it, so no count depends on the clock.
+	 */
+	private const NOVEMBER = '2026-11-15 10:00:00';
 
 	/**
 	 * Start from an empty table and a registered job.
@@ -97,8 +104,15 @@ class InventoryJobTest extends WP_UnitTestCase {
 	 * F1 criterion 1.
 	 */
 	public function test_rows_for_public_urls_only(): void {
-		$cat   = self::factory()->category->create();
-		$posts = self::factory()->post->create_many( 3, array( 'post_category' => array( $cat ) ) );
+		$cat = self::factory()->category->create();
+		// A fixed date, so the one archive row below is always 2026-11, whatever the clock says.
+		$posts = self::factory()->post->create_many(
+			3,
+			array(
+				'post_category' => array( $cat ),
+				'post_date'     => self::NOVEMBER,
+			)
+		);
 		self::factory()->post->create( array( 'post_status' => 'draft' ) );
 		$private = self::factory()->post->create(
 			array(
@@ -121,7 +135,7 @@ class InventoryJobTest extends WP_UnitTestCase {
 		$this->assertArrayHasKey( get_category_link( $cat ), $rows );
 		$this->assertSame( 'password', $rows[ get_permalink( $pw ) ]['local_status'] );
 		$this->assertArrayNotHasKey( get_permalink( $private ), $rows );
-		$this->assertCount( 7, $rows ); // Home, 3 posts, the category, the password page and this month's archive.
+		$this->assertCount( 7, $rows ); // Home, 3 posts, the category, the password page and the 2026-11 archive.
 	}
 
 	/**
@@ -149,7 +163,7 @@ class InventoryJobTest extends WP_UnitTestCase {
 	 * F1 criterion 2: the rows are the home row and the newest posts, by modified time, up to the cap.
 	 */
 	public function test_cap_keeps_newest_and_counts_all(): void {
-		$posts = self::factory()->post->create_many( 25 );
+		$posts = self::factory()->post->create_many( 25, array( 'post_date' => self::NOVEMBER ) );
 		foreach ( $posts as $i => $id ) {
 			$this->set_modified( $id, $i );
 		}
@@ -167,7 +181,7 @@ class InventoryJobTest extends WP_UnitTestCase {
 		foreach ( array_slice( $posts, 0, 6 ) as $id ) {
 			$this->assertArrayNotHasKey( get_permalink( $id ), $rows );
 		}
-		$this->assertSame( 28, Status::state()['total_urls'] ); // Plus this month's archive.
+		$this->assertSame( 28, Status::state()['total_urls'] ); // Plus the 2026-11 archive, which the posts above make.
 	}
 
 	/**
@@ -419,6 +433,8 @@ class InventoryJobTest extends WP_UnitTestCase {
 	 */
 	public function test_emptied_month_is_deleted_without_a_ping(): void {
 		update_option( 'perfindex_indexnow_on', 1 );
+		update_option( Key::SWITCH_OPTION, 1 );
+		Key::ensure(); // The drain only sends with a key; without one it would pass for the wrong reason.
 		$posts = $this->make_months();
 		$sent  = 0;
 		add_filter(
@@ -433,9 +449,22 @@ class InventoryJobTest extends WP_UnitTestCase {
 		Urls::update( (int) $rows[202609]['id'], array( 'indexnow_state' => 'sent', 'indexnow_sent' => '2026-01-01 00:00:00' ) ); // phpcs:ignore
 		wp_trash_post( $posts[2] );
 		$this->run_inventory();
+		$this->drain_pings();
 		$this->assertArrayNotHasKey( 202609, $this->archive_rows() );
 		$this->assertArrayNotHasKey( 202609, $this->archive_rows_gone() );
 		$this->assertSame( 0, $sent );
+	}
+
+	/**
+	 * Run the IndexNow drain until nothing more is due: up to ten batches of up to 100 rows.
+	 */
+	private function drain_pings(): void {
+		for ( $i = 0; $i < 10; ++$i ) {
+			// Each batch sends what is due; stop when a batch sends nothing.
+			if ( 0 === PingJob::batch() ) {
+				return;
+			}
+		}
 	}
 
 	/**
