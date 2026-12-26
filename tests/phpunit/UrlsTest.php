@@ -422,7 +422,19 @@ class UrlsTest extends WP_UnitTestCase {
 	 * F11: a save adds no archive row and no request.
 	 */
 	public function test_publish_adds_no_archive_row(): void {
+		$count = 0;
+		$table = Lifecycle::table();
+		$spy   = function ( $sql ) use ( &$count, $table ) {
+			if ( false !== strpos( $sql, $table ) ) {
+				++$count;
+			}
+			return $sql;
+		};
+		add_filter( 'query', $spy );
 		$this->make();
+		remove_filter( 'query', $spy );
+		$this->assertGreaterThan( 0, $count ); // The spy sees our table: the count below is not vacuous.
+		$this->assertLessThanOrEqual( 5, $count ); // SPEC §10: a save's budget on our table.
 		$this->assertSame( array(), $this->rows( "object_type = 'archive'" ) );
 		$this->assertSame( 0, $this->http );
 	}
