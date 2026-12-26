@@ -296,12 +296,31 @@ check_budget() {
 	step budget budget.log 'set -e
 		w() { runuser -u www-data -- wp "$@"; }
 		net=""; [ "$(w eval "echo is_multisite() ? 1 : 0;")" = 1 ] && net=--network
-		queries() { w profile stage --fields=stage,query_count --format=csv | awk -F, "NR > 1 { s += \$2 } END { print s + 0 }"; }
-		reading() { w plugin "$1" performant-indexing-status $net --quiet; queries >/dev/null; queries; }
+		# Action Scheduler deletes its migration option when a plugin deactivates; the next load
+		# may then queue about 8 queries of migration. Settle it before each warm-up, so that work
+		# lands outside the measured loads. The EXIT trap puts the option back as it was.
+		prev=$(w option get action_scheduler_migration_status 2>/dev/null) && had=1 || had=0
+		restore() {
+			if [ "$had" = 1 ]; then w option update action_scheduler_migration_status "$prev" >/dev/null; else w option delete action_scheduler_migration_status >/dev/null; fi
+			w plugin activate performant-indexing-status $net --quiet
+		}
+		trap restore EXIT
+		settle() { w option update action_scheduler_migration_status complete >/dev/null; w cron event run --due-now >/dev/null; }
+		rows() { w profile stage --fields=stage,query_count --format=csv; }
+		# Each measured load writes its stage rows to the log (stderr); stdout carries only the total.
+		reading() {
+			local out
+			w plugin "$1" performant-indexing-status $net --quiet
+			settle
+			rows >/dev/null
+			out="$(rows)"
+			printf "%s load:\n%s\n" "$1" "$out" >&2
+			printf "%s\n" "$out" | awk -F, "NR > 1 { s += \$2 } END { print s + 0 }"
+		}
 		lower() { if [ "$1" -le "$2" ]; then echo "$1"; else echo "$2"; fi; }
-		trap "w plugin activate performant-indexing-status $net --quiet" EXIT
 		off=$(reading deactivate); on=$(reading activate)
-		off2=$(reading deactivate); on2=$(reading activate)
+		off2=$(reading deactivate); w profile hook --all --spotlight >&2
+		on2=$(reading activate); w profile hook --all --spotlight >&2
 		off=$(lower "$off" "$off2"); on=$(lower "$on" "$on2")
 		echo "front-end queries: active $on, inactive $off"
 		[ "$on" -le "$off" ]'
