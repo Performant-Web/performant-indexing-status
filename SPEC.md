@@ -62,19 +62,19 @@ From 38 one- and two-star reviews of the category's top plugins, keyword-tagged,
 | One endpoint, `api.indexnow.org`, shared with all participating engines | v0.1 | F4 |
 | Skips noindex pages: meta robots in the rendered HTML, `X-Robots-Tag`, and WordPress's search-visibility setting | v0.1, and also robots.txt, canonical, redirect, password and error pages | F2, Must never 3 |
 | Switch automatic submission on or off | v0.1 | F4 |
-| Exclude URL paths with wildcard patterns | later; v0.1 has the `perfindex_skip_url` filter | §9 |
+| Exclude URL paths with wildcard patterns | v0.1: a box of path patterns on the screen, and the `perfindex_skip_url` filter | F9, §9 |
 | Submit one URL by hand | v0.1 (row action, bulk action, WP-CLI) | F4, F8 |
 | Recent submissions with success or failure | v0.1 | F5 |
 | Retries failed submissions | v0.1: three automatic retries for a busy or failing server, then a Retry button | F4 |
-| Download recent submissions | v0.1: the rows with their IndexNow state from WP-CLI (`--format=csv`); a free download button for the log on the screen later | F8 |
+| Download recent submissions | v0.1: the rows with their IndexNow state from WP-CLI (`--format=csv`), and a "Download log (CSV)" button on the IndexNow tab | F8, F10 |
 | IndexNow insights in Bing Webmaster Tools | not doing: that is Bing's own screen, and nothing in the plugin is needed for it | — |
 | *Instant Indexing for Google:* submit to Google's Indexing API, remove requests, "current post status" from that API | not doing | Must never 2 |
 | *Instant Indexing for Google:* bulk submit up to 100 URLs | v0.1 for IndexNow: bulk action on ticked rows | F4 |
 | *CrawlWP SEO:* direct Bing and Yandex submission APIs | not doing: both engines take IndexNow, and each API needs its own account | — |
 | *CrawlWP SEO:* one-click link to Google's URL Inspection tool | v0.1: "Open in Search Console" on each checked row | F6 |
 | *CrawlWP SEO (paid):* Google index status per page | v0.1, free, for the 200 most recently changed URLs per check and any single URL | F6 |
-| Exclude URL paths with wildcard patterns, from the screen (the row above says "later") | **v0.2**: a box of path patterns with `*` and `$`, on the screen | F9 |
-| Download recent submissions, as a button on the screen (the row above says "later") | **v0.2**: "Download log (CSV)" on the IndexNow tab | F10 |
+| Exclude URL paths with wildcard patterns, from the screen | **In v0.1** (shipped in 0.1.0): a box of path patterns with `*` and `$`, on the screen | F9 |
+| Download recent submissions, as a button on the screen | **In v0.1** (shipped in 0.1.0): "Download log (CSV)" on the IndexNow tab | F10 |
 
 ## 5. Search keywords
 
@@ -116,10 +116,9 @@ The plugin does the whole job for one site by hand: every page's local status, I
 - **Sitemaps:** core and SEO plugins make them. v0.1 does not read or write sitemaps.
 - **Bing or Yandex index status:** each needs its own account and API; add from support requests.
 - **Requesting indexing in Google:** Google offers no API for ordinary pages (Must never 2). The row links to Search Console, where the owner can press Request indexing.
-- **Wildcard exclusion patterns on the screen:** a filter covers it in v0.1 (parity table).
-- **Checking URLs that aren't posts or terms** (archives by date or author, search pages): later; v0.1 covers the home page, published posts of public post types, and public taxonomy term archives.
+- **Checking URLs that aren't posts, terms or monthly archives** (author archives, search pages): later. v0.1 covers the home page, published posts of public post types, public taxonomy term archives, and monthly archives of posts (the last one shipped in 0.1.0 from the v0.2 list below).
 
-**v0.2 scope** (from the **later** lines above; everything in it is free, needs no outside connection and stores no personal data):
+**Shipped in 0.1.0, planned as v0.2** (from the **later** lines above; everything in it is free, needs no outside connection and stores no personal data):
 
 | Capability | In v0.2 |
 | --- | --- |
