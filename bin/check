@@ -278,6 +278,20 @@ check_e2e() {
 	fi
 }
 
+# The plugins the conflict specs run beside ours (SPEC §11, tests/e2e/conflict-*.spec.ts), installed without
+# activating; each spec activates its own. Only --full installs them. Without downloads.wordpress.org
+# (the sandbox) it says so and goes on: the specs then skip, naming their reason.
+CONFLICT_PLUGINS=(wordpress-seo seo-by-rank-math litespeed-cache indexnow woocommerce)
+install_conflict_plugins() {
+	local slug
+	for slug in "${CONFLICT_PLUGINS[@]}"; do
+		if in_stack "wp --allow-root plugin is-installed $slug || wp --allow-root plugin install $slug" >/dev/null 2>&1; then
+			continue
+		fi
+		echo "conflict plugins: $slug not installed"
+	done
+}
+
 # SPEC §10's first budget, the part wp profile can measure: a front-end page
 # load makes no more queries with the plugin active than without it. Measured
 # with `wp profile stage` (all stages' queries). The states alternate off, on,
@@ -534,7 +548,7 @@ main() {
 		check_budget
 		check_plugin_check
 		check_deps
-		if [ "$MODE" = gate ]; then check_e2e_changed; else check_e2e; check_large_data; fi
+		if [ "$MODE" = gate ]; then check_e2e_changed; else install_conflict_plugins; check_e2e; check_large_data; fi
 	else
 		local -a changed php lintable analysable js classes specs
 		mapfile -t changed < <(changed_files)
