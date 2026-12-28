@@ -495,4 +495,15 @@ class InspectJobTest extends WP_UnitTestCase {
 		$this->assertSame( 'pass', $this->row( $ids[0] )['google_verdict'] );
 		$this->assertSame( array( 'Cancelled: Checked 20 pages with Google: 20 indexed, 0 not indexed, 0 not in the property' ), $this->summaries() );
 	}
+
+	public function test_the_summary_count_equals_the_rows_checked_in_the_table(): void {
+		global $wpdb;
+		$this->rows( 7 );
+		Checks::start_google();
+		$this->run_all();
+		// The second source is the table itself, not the job's counter.
+		$checked = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Lifecycle::table() . ' WHERE google_checked IS NOT NULL AND gone = 0' );
+		$this->assertSame( 8, $checked );
+		$this->assertSame( array( sprintf( 'Checked %d pages with Google: %d indexed, 0 not indexed, 0 not in the property', $checked, $checked ) ), $this->summaries() );
+	}
 }
