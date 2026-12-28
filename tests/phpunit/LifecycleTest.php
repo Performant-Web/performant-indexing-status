@@ -162,6 +162,34 @@ class LifecycleTest extends WP_UnitTestCase {
 		$this->assertSame( '1', (string) get_option( Lifecycle::VERSION_OPTION ) );
 	}
 
+	/**
+	 * SPEC §14 and CORE C12: an upgrade that runs again on a site already at the current version changes no row and no option.
+	 */
+	public function test_running_the_upgrade_twice_on_a_seeded_table_changes_no_row_and_no_option() {
+		Lifecycle::activate();
+		global $wpdb;
+		$table = $this->table();
+		$wpdb->insert( // phpcs:ignore WordPress.DB
+			$table,
+			array(
+				'url_hash'     => md5( home_url( '/idempotent/' ) ),
+				'url'          => home_url( '/idempotent/' ),
+				'object_type'  => 'post',
+				'object_id'    => 7,
+				'local_status' => 'indexable',
+			)
+		);
+		update_option( 'perfindex_skip_patterns', 'x', false );
+		$options = static fn() => $wpdb->get_results( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE 'perfindex%' ORDER BY option_name", ARRAY_A ); // phpcs:ignore WordPress.DB
+		$rows    = static fn() => $wpdb->get_results( "SELECT * FROM {$table} ORDER BY id", ARRAY_A ); // phpcs:ignore WordPress.DB
+		$before  = array( $rows(), $options() );
+
+		Lifecycle::maybe_upgrade();
+		Lifecycle::maybe_upgrade();
+
+		$this->assertSame( $before, array( $rows(), $options() ) );
+	}
+
 	public function test_activation_makes_no_request_and_schedules_nothing() {
 		$requests = 0;
 		$spy      = static function ( $pre ) use ( &$requests ) {

@@ -15,7 +15,7 @@ The shared end-to-end tests every Performant plugin runs. They encode the factor
 | `a11y.spec.ts` | axe-core on each of our screens: no serious or critical violations | present |
 | `../org-admin-visual.spec.ts` | screenshots of our screens, left-to-right and right-to-left | present |
 | `no-email.spec.ts` | no `wp_mail()` call SPEC does not name | present |
-| `upgrade.spec.ts` | upgrading from every released version keeps data and settings | after the first release |
+| `upgrade.spec.ts` | upgrading from every released version keeps data and settings | after the first release: written with the first release after 0.1.0, from the 0.1.0 zip; for 0.1.0 the gate's upgrade line is the migration tests in `tests/phpunit/LifecycleTest.php` (#195) |
 
 `tests/e2e/org-admin-visual.spec.ts` lives one folder up because the baseline workflow only takes `tests/e2e/<spec>-snapshots/`; its baselines are made by `visual-baselines.yml` (label `update-baselines` on the PR), never by hand.
 
