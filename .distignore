@@ -41,3 +41,11 @@ docker
 _factory/
 .env
 .env.*
+
+# Repo docs and tool lockfiles: dev material, not part of the plugin.
+SECURITY.md
+docs
+.claude
+bunfig.toml
+yarn.lock
+pnpm-lock.yaml

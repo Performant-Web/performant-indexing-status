@@ -83,6 +83,7 @@ Yes. The IndexNow tab has a "Download log (CSV)" button next to the log: one lin
 
 = 0.1.0 =
 * In development.
+* The release zip leaves out the repo's docs, SECURITY.md, the Claude config folder and the JS tool lockfiles and config, so only the plugin ships.
 * IndexNow tab: a "Download log (CSV)" button next to the log, disabled when there is nothing to download, and a notice there when the download could not be read.
 * Monthly archives of your posts are tracked like any other page, and come last when the list is trimmed; the filter `perfindex_date_archives` turns them off.
 * Foot of the screen: a "Pages to leave out" box for path patterns, and a line on the Pages tab with how many pages they leave out.

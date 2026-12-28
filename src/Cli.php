@@ -308,6 +308,7 @@ final class Cli {
 		$sql     = 'SELECT ' . $columns . ' FROM ' . esc_sql( Lifecycle::table() ) . ' WHERE ' . implode( ' AND ', $where ) . ' ' . Urls::RANK;
 		$items   = array();
 		for ( $offset = 0;; $offset += self::CHUNK ) {
+			// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is built from a fixed column list, esc_sql()'d table and where() fragments that are prepare()d.
 			$chunk = (array) $wpdb->get_results( $sql . $wpdb->prepare( ' LIMIT %d OFFSET %d', self::CHUNK, $offset ), ARRAY_A );
 			foreach ( $chunk as $row ) {
 				$items[] = array(
