@@ -465,7 +465,10 @@ final class PagesTable extends WP_List_Table {
 	 * @param array<string, mixed> $item A row.
 	 */
 	protected function column_cb( $item ): string {
-		return '<input type="checkbox" name="perfindex_ids[]" value="' . esc_attr( (string) $item['id'] ) . '">';
+		$id = esc_attr( (string) $item['id'] );
+		/* translators: %s: the page's address. */
+		$label = sprintf( __( 'Select %s', 'performant-indexing-status' ), (string) $item['url'] );
+		return '<label class="screen-reader-text" for="perfindex-cb-' . $id . '">' . esc_html( $label ) . '</label><input type="checkbox" id="perfindex-cb-' . $id . '" name="perfindex_ids[]" value="' . $id . '">';
 	}
 
 	/**
