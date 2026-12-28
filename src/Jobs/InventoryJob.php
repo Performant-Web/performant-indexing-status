@@ -139,7 +139,8 @@ final class InventoryJob {
 		$limit  = $left;
 		$args[] = $front;
 		$args[] = $limit;
-		$rows   = $wpdb->get_results(
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- $where is one fixed fragment with %s/%d placeholders filled by prepare() below.
+		$rows = $wpdb->get_results(
 			$wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- the IN list is built from the types.
 				"SELECT ID, post_modified_gmt FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_type IN ( {$in} ){$where} AND ID <> %d ORDER BY post_modified_gmt DESC, ID DESC LIMIT %d",
 				$args

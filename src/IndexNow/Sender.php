@@ -201,6 +201,7 @@ final class Sender {
 			$sets[] = esc_sql( $column ) . ' = ' . ( is_int( $value ) ? (string) $value : $wpdb->prepare( '%s', $value ) );
 		}
 		$in = implode( ',', array_map( 'intval', $ids ) );
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- every $sets entry is esc_sql()'d, cast or prepare()d; $in is intval()'d.
 		$wpdb->query( "UPDATE {$table} SET " . implode( ', ', $sets ) . " WHERE id IN ({$in})" );
 	}
 }

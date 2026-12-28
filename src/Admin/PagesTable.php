@@ -137,12 +137,14 @@ final class PagesTable extends WP_List_Table {
 		$offset   = ( $paged - 1 ) * self::PER_PAGE;
 		$order_by = $this->order_by();
 
-		$suppressed  = $wpdb->suppress_errors( true );
+		$suppressed = $wpdb->suppress_errors( true );
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- $where comes from where(): fixed SQL plus values passed through prepare(); $table is esc_sql().
 		$this->items = (array) $wpdb->get_results(
 			$wpdb->prepare( "SELECT id, url, object_type, object_subtype, object_id, local_status, local_detail, local_checked, google_verdict, google_reason, google_coverage, google_last_crawl, google_canonical, google_user_canonical, google_link, google_checked, indexnow_state, indexnow_code, indexnow_detail, indexnow_sent, indexnow_next_try FROM {$table} WHERE {$where} ORDER BY {$order_by} LIMIT %d OFFSET %d", self::PER_PAGE, $offset ),
 			ARRAY_A
 		);
-		$total       = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE {$where}" );
+		// phpcs:ignore PluginCheck.Security.DirectDB.UnescapedDBParameter -- the same $where from where() as the query above.
+		$total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE {$where}" );
 		$wpdb->suppress_errors( $suppressed );
 
 		$this->set_pagination_args(
