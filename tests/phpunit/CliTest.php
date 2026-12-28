@@ -499,7 +499,7 @@ class CliTest extends WP_UnitTestCase {
 	private function connect(): array {
 		$credentials = TokenTest::make_key()[0];
 		update_option( Credentials::OPTION, wp_json_encode( $credentials ), false );
-		update_option( Credentials::PROPERTY_OPTION, 'sc-domain:example.org', false );
+		update_option( Credentials::PROPERTY_OPTION, 'sc-domain:' . wp_parse_url( home_url(), PHP_URL_HOST ), false ); // The site's own host: example.org in the dev image, localhost in wp-stack.
 		return $credentials;
 	}
 
