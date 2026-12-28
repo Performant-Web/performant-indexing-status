@@ -44,7 +44,7 @@ _factory/
 
 # Repo docs and tool lockfiles: dev material, not part of the plugin.
 SECURITY.md
-docs
+/docs
 .claude
 bunfig.toml
 yarn.lock
