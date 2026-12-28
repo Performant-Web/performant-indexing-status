@@ -190,6 +190,20 @@ class LocalCheckJobTest extends WP_UnitTestCase {
 		$this->assertNull( $state['self_unreachable'] );
 	}
 
+	public function test_the_summary_count_equals_the_rows_checked_in_the_table(): void {
+		global $wpdb;
+		for ( $n = 1; $n <= 12; $n++ ) {
+			$this->row( $n );
+		}
+		$this->run_job();
+		// The second source is the table itself, not the job's counter.
+		$checked = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Lifecycle::table() . ' WHERE local_checked IS NOT NULL AND gone = 0' );
+		$this->assertSame( 12, $checked );
+		$summary = Events::recent( 'check' );
+		$this->assertCount( 1, $summary );
+		$this->assertStringStartsWith( sprintf( 'Checked %d pages: ', $checked ), $summary[0]['message'] );
+	}
+
 	public function test_unreachable_site_sets_and_clears_the_state(): void {
 		$this->row( 1 );
 		$this->row( 2 );
