@@ -208,6 +208,15 @@ class RestGoogleTest extends WP_UnitTestCase {
 		$this->assertSame( 'https://example.org/', $ok->get_data()['property'] );
 	}
 
+	public function test_hostile_site_url_is_refused_and_stores_nothing(): void {
+		$this->store_key();
+		$bad = $this->request( 'POST', '/google/property', array( 'siteUrl' => 'https://example.org/"><img src=x onerror=1>' ) );
+		$this->assertSame( 400, $bad->get_status() );
+		$this->assertArrayHasKey( 'code', $bad->get_data() );
+		$this->assertArrayHasKey( 'message', $bad->get_data() );
+		$this->assertSame( 'sc-domain:example.org', \Performant\IndexingStatus\Google\Property::get() );
+	}
+
 	public function test_property_without_a_key_is_409(): void {
 		$this->assertSame( 409, $this->request( 'POST', '/google/property', array( 'siteUrl' => 'x' ) )->get_status() );
 	}

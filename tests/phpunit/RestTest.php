@@ -615,4 +615,74 @@ class RestTest extends WP_UnitTestCase {
 		$this->assertSame( 403, $this->save_patterns( '/new/' )->get_status() );
 		$this->assertSame( '/old/', get_option( 'perfindex_skip_patterns' ) );
 	}
+
+	/**
+	 * Dispatch a POST with body parameters.
+	 *
+	 * @param string              $route  Route under the namespace.
+	 * @param array<string,mixed> $params Body parameters.
+	 */
+	private function hostile( string $route, array $params ): \WP_REST_Response {
+		$request = new WP_REST_Request( 'POST', '/performant-indexing/v1' . $route );
+		$request->set_body_params( $params );
+		return rest_do_request( $request );
+	}
+
+	/**
+	 * A hostile answer is a 400 in C4's shape, and the markup is not echoed back as markup (#197).
+	 *
+	 * @param \WP_REST_Response $response The answer.
+	 */
+	private function assert_refused( \WP_REST_Response $response ): void {
+		$this->assertSame( 400, $response->get_status() );
+		$data = $response->get_data();
+		$this->assertArrayHasKey( 'code', $data );
+		$this->assertArrayHasKey( 'message', $data );
+	}
+
+	public function test_hostile_inspect_id_is_refused(): void {
+		$this->assert_refused( $this->hostile( '/urls/inspect', array( 'id' => '<script>alert(1)</script>' ) ) );
+		$this->assert_refused( $this->hostile( '/urls/inspect', array( 'id' => '1 OR 1=1' ) ) );
+	}
+
+	public function test_hostile_ping_ids_are_refused(): void {
+		update_option( Key::SWITCH_OPTION, '1' );
+		$this->assert_refused( $this->hostile( '/urls/ping', array( 'ids' => array( 1, '<img src=x onerror=1>' ) ) ) );
+		$this->assert_refused( $this->hostile( '/urls/ping', array( 'ids' => '<b>' ) ) );
+		// A boolean argument is sanitised to a boolean: the markup is never kept (here: no failed rows, so nothing queued).
+		$this->assertSame( array( 'queued' => 0 ), $this->hostile( '/urls/ping', array( 'failed' => '<b>' ) )->get_data() );
+	}
+
+	public function test_hostile_indexnow_switch_is_sanitised_to_a_boolean(): void {
+		// Sanitised to a boolean: the answer holds only booleans and the key's address, and the option only '0' or '1'.
+		$answer = $this->hostile( '/indexnow', array( 'on' => '<script>' ) )->get_data();
+		$this->assertTrue( $answer['on'] );
+		$this->assertSame( '1', get_option( Key::SWITCH_OPTION ) );
+		$this->assertStringNotContainsString( '<', (string) wp_json_encode( $this->hostile( '/indexnow', array( 'new_key' => '<script>' ) )->get_data() ) );
+	}
+
+	public function test_hostile_keep_data_is_stored_only_as_a_boolean(): void {
+		update_option( Status::KEEP_OPTION, '0', false );
+		// Sanitised to a boolean: only '1' or '0' is stored.
+		$this->assertSame( 200, $this->hostile( '/settings', array( 'keep_data' => '<script>' ) )->get_status() );
+		$this->assertContains( get_option( Status::KEEP_OPTION ), array( '0', '1' ), true );
+	}
+
+	public function test_skip_patterns_with_markup_are_refused_or_kept_only_as_text(): void {
+		delete_option( 'perfindex_skip_patterns' );
+		$this->assert_refused( $this->hostile( '/settings', array( 'skip_patterns' => '<script>alert(1)</script>' ) ) );
+		$this->assertFalse( get_option( 'perfindex_skip_patterns' ) );
+		// A line that starts with / is a legal pattern: it is stored as text and printed escaped.
+		$this->assertSame( 200, $this->hostile( '/settings', array( 'skip_patterns' => '/<script>alert(1)</script>' ) )->get_status() );
+		ob_start();
+		\Performant\IndexingStatus\Admin\Screen::render();
+		$html = (string) ob_get_clean();
+		$this->assertStringContainsString( '&lt;script&gt;alert(1)&lt;/script&gt;', $html );
+		$this->assertStringNotContainsString( '<script>alert(1)', $html );
+	}
+
+	public function test_hostile_google_key_is_refused_and_stores_nothing(): void {
+		$this->assert_refused( $this->hostile( '/google/key', array( 'key' => '<script>alert(1)</script>' ) ) );
+		$this->assertFalse( Credentials::has_key() );
+	}
 }
