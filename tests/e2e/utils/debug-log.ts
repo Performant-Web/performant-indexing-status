@@ -115,3 +115,38 @@ export function securityProbe( action: 'on' | 'off' ): void {
 			: 'rm -f wp-content/mu-plugins/perfindex-security-probe.php'
 	);
 }
+
+const FIXTURES = 'wp-content/plugins/performant-indexing-status/tests/e2e/fixtures';
+
+/**
+ * Test-only mail logger (tests/e2e/fixtures/mail-recorder.php, QUALITY §3): `on` copies it into the tests
+ * site's mu-plugins with an empty log, `off` removes it and its log.
+ */
+export function mailRecorder( action: 'on' | 'off' ): void {
+	testsCli(
+		'on' === action
+			? `mkdir -p wp-content/mu-plugins && cp ${ FIXTURES }/mail-recorder.php wp-content/mu-plugins/perfindex-mail.php && rm -f wp-content/perfindex-mail.jsonl`
+			: 'rm -f wp-content/mu-plugins/perfindex-mail.php wp-content/perfindex-mail.jsonl'
+	);
+}
+
+export type MailCall = { subject: string; recipients: number; callers: string[] };
+
+/** The wp_mail() calls the recorder has seen so far, then emptied. */
+export function mailCalls(): MailCall[] {
+	const lines = testsCli( 'cat wp-content/perfindex-mail.jsonl 2>/dev/null || true; rm -f wp-content/perfindex-mail.jsonl' );
+	return lines.split( '\n' ).filter( ( line ) => line.trim() ).map( ( line ) => JSON.parse( line ) as MailCall );
+}
+
+/**
+ * The site language for a spec. WordPress takes a site language only if core has it, so the test-only
+ * translation file (tests/e2e/fixtures/performant-indexing-status-de_DE.l10n.php) stands in for core's too.
+ */
+export function siteLanguage( locale: 'de_DE' | 'en_US' ): void {
+	const fixture = `${ FIXTURES }/performant-indexing-status-de_DE.l10n.php`;
+	testsCli(
+		'de_DE' === locale
+			? `mkdir -p wp-content/languages/plugins && cp ${ fixture } wp-content/languages/plugins/ && cp ${ fixture } wp-content/languages/de_DE.l10n.php && wp option update WPLANG de_DE`
+			: "wp option update WPLANG '' && rm -f wp-content/languages/plugins/performant-indexing-status-de_DE.l10n.php wp-content/languages/de_DE.l10n.php"
+	);
+}
