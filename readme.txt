@@ -69,7 +69,7 @@ Developers can also use the `perfindex_skip_url` filter. A page for which it ret
 
 = What pages are checked? =
 
-Your home page, published posts and pages, category and tag pages that have posts, and the monthly archives of your posts. To stop tracking the monthly archives, return false from the `perfindex_date_archives` filter: `add_filter( 'perfindex_date_archives', '__return_false' );`
+Your home page, published posts and pages and every other public post type, the archive pages of every public taxonomy that have posts (categories and tags, and any custom taxonomy that is public), and the monthly archives of your posts. Attachments are not tracked. To stop tracking the monthly archives, return false from the `perfindex_date_archives` filter: `add_filter( 'perfindex_date_archives', '__return_false' );`
 
 = Why does a page say "Could not check"? =
 
@@ -86,25 +86,25 @@ Yes. The IndexNow tab has a "Download log (CSV)" button next to the log: one lin
 * IndexNow tab: a "Download log (CSV)" button next to the log, disabled when there is nothing to download, and a notice there when the download could not be read.
 * Monthly archives of your posts are tracked like any other page, and come last when the list is trimmed; the filter `perfindex_date_archives` turns them off.
 * Foot of the screen: a "Pages to leave out" box for path patterns, and a line on the Pages tab with how many pages they leave out.
-* Google's reason for a page that isn't indexed is stored as a key, with a plain cause and fix and the two lines where Google and the local check disagree.
+* Google's reason for a page that isn't indexed comes with a plain cause and fix, and shows both Google's answer and the local check's when they disagree.
 * Pages tab: a Google result filter with counts, and the reason, its cause and fix, and any disagreement with the local check in the Google column.
 * Reasons tab: Google's reasons and the local statuses grouped with counts, each line linking to the Pages tab filtered to those pages.
 * Google check: a page outside the connected Search Console property is marked "not in the property" without a request, and no longer stops the whole check (Google answers 403 for it, which used to look like lost access).
-* FAQ: whether sending a page to IndexNow indexes it, using one IndexNow plugin, leaving a page out, and "Could not check". A test keeps forbidden promise wording and the Indexing API host out of the shipped code and readme.
-* Foot of the screen: a Keep data box, and Copy diagnostics (also in Site Health → Info) with counts, versions and log lines, never a URL or the Google key.
+* FAQ: whether sending a page to IndexNow gets it indexed (it does not), using one IndexNow plugin at a time, leaving a page out, and "Could not check".
+* Foot of the screen: a Keep data box, and Copy diagnostics (also in Site Health → Info) with counts, versions and log lines. It never includes a page's address, a log message or the Google key; it does show the site's home address.
 * Network uninstall cleans every site, and `wp performant-indexing cleanup --network` does it ahead of time for large networks.
 * WP-CLI: `check` (with `--google` and `--limit`), `list` and `ping`, with exit codes.
-* Google tab: setup steps use Google's screen names and the Full permission, as read from Google's pages (no live account was used).
+* Google tab: setup steps use Google's own screen names and ask for the Full permission. They were written from Google's pages and not tried with a live Google account.
 * Google tab: steps to create a service account, paste or upload its key, pick the Search Console property, and Disconnect.
 * Google tab: with two prefix properties for the site, the owner is asked to pick one on the first save, as well as on Retry; nothing is stored until a pick.
 * Pages tab, with Google connected: a Check with Google button, a Google column (Indexed or Not indexed with Google's own coverage text, and its dates), Check this URL and Open in Search Console per row, and a notice when a check finishes.
-* Google: the code that checks an uploaded service-account key, signs the token request and caches the token (no screen yet). A key that can't sign on this server is reported as such, not as refused by Google.
+* Google: an uploaded service-account key is checked on save. A key this server cannot sign with is reported as such, not as refused by Google.
 * Tools → Indexing Status: the status header, Check now with progress and Cancel, and the Pages tab (filters, search, sort by check time).
 * A background job every 5 minutes re-checks pages that changed since the last check, once a check has run or IndexNow is on, and removes the rows of deleted pages and keeps the table within its cap.
-* IndexNow: `POST /performant-indexing/v1/indexnow` switches automatic submission on or off (off empties the queue and keeps the key) and makes a New key. Nothing is sent by these routes.
+* For developers: `POST /performant-indexing/v1/indexnow` switches automatic submission on or off (off empties the queue and keeps the key) and makes a new key. Nothing is sent by these routes.
 * Activation creates and checks the URL table (one per site on multisite); uninstall removes the plugin's options, transients, scheduled events and table (the table stays when "Keep data" is ticked; the Google key is always removed).
 * IndexNow sending: one request to api.indexnow.org for up to 100 URLs, with a 10-second timeout; each row records the answer (Sent, failed with the reason, or waiting with retries after 10 minutes, 1 hour and 6 hours).
 * While IndexNow is on, the 5-minute job sends the queued pages that were checked and can be indexed, oldest first and at most 100 a run; pages that can't be indexed are marked "Not sent" with the reason, a page sent in the last 10 minutes waits, and a deleted page that was sent is sent once more and then removed. The status header says when IndexNow could not read the key file.
-* `POST /performant-indexing/v1/check/google` starts a Google check, and `POST /urls/inspect` (`id`) checks one tracked row; both answer 202, or 409 when a check runs or Google isn't connected. The status header shows red when Google says the key no longer has access to the property, and amber when Google's daily limit is used up or Google isn't answering (for 24 hours).
+* For developers: `POST /performant-indexing/v1/check/google` starts a Google check, and `POST /urls/inspect` (`id`) checks one tracked row; both answer 202, or 409 when a check runs or Google isn't connected. The status header shows red when Google says the key no longer has access to the property, and amber when Google's daily limit is used up or Google isn't answering (for 24 hours).
 * A check cut short by its time limit carries on with the rows it had not reached; a cancelled check writes one "Cancelled:" summary to the event log.
 * Pages tab on a phone (390 px): the Local status, Google result and Type filters and the Filter button show, stacked full width, instead of being hidden by WordPress.
