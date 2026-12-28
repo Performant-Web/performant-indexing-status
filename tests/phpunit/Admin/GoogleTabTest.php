@@ -122,7 +122,7 @@ class GoogleTabTest extends WP_UnitTestCase {
 		remove_filter( 'pre_http_request', $blocker );
 		$this->assertLessThanOrEqual( 8, $count );
 		$this->assertSame( 0, $http );
-		$this->assertStringContainsString( 'nav-tab nav-tab-active" href="http://example.org/wp-admin/tools.php?page=performant-indexing-status&#038;tab=google"', $html );
+		$this->assertStringContainsString( 'nav-tab nav-tab-active" href="' . esc_url( admin_url( 'tools.php?page=performant-indexing-status&tab=google' ) ) . '"', $html );
 	}
 
 	public function test_subscriber_is_refused(): void {

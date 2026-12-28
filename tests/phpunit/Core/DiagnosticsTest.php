@@ -84,7 +84,8 @@ class DiagnosticsTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'leak.example', $text );
 		$this->assertStringNotContainsString( 'http', $log );
 		preg_match_all( '#https?://[^\s/]+#', $text, $hosts );
-		$this->assertSame( array( untrailingslashit( home_url() ) ), array_values( array_unique( $hosts[0] ) ) );
+		$home = (array) wp_parse_url( home_url() ); // Diagnostics shows scheme and host, never the port.
+		$this->assertSame( array( $home['scheme'] . '://' . $home['host'] ), array_values( array_unique( $hosts[0] ) ) );
 	}
 
 	public function test_missing_table(): void {
