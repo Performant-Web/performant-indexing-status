@@ -83,6 +83,7 @@ Yes. The IndexNow tab has a "Download log (CSV)" button next to the log: one lin
 
 = 0.1.0 =
 * In development.
+* Pages tab: each row's checkbox has a label screen readers read out.
 * The release zip leaves out the repo's docs, SECURITY.md, tool config folders and the JS tool lockfiles and config, so only the plugin ships.
 * IndexNow tab: a "Download log (CSV)" button next to the log, disabled when there is nothing to download, and a notice there when the download could not be read.
 * Monthly archives of your posts are tracked like any other page, and come last when the list is trimmed; the filter `perfindex_date_archives` turns them off.
