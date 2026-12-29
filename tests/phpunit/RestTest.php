@@ -663,9 +663,9 @@ class RestTest extends WP_UnitTestCase {
 
 	public function test_hostile_keep_data_is_stored_only_as_a_boolean(): void {
 		update_option( Status::KEEP_OPTION, '0', false );
-		// Sanitised to a boolean: only '1' or '0' is stored.
+		// rest_sanitize_boolean( '<script>' ) is true (a non-empty string that is not "false" or "0"), so '1' is stored.
 		$this->assertSame( 200, $this->hostile( '/settings', array( 'keep_data' => '<script>' ) )->get_status() );
-		$this->assertContains( get_option( Status::KEEP_OPTION ), array( '0', '1' ), true );
+		$this->assertSame( '1', get_option( Status::KEEP_OPTION ) );
 	}
 
 	public function test_skip_patterns_with_markup_are_refused_or_kept_only_as_text(): void {
