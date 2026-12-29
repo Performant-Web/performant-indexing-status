@@ -100,11 +100,12 @@ class EscapingTest extends WP_UnitTestCase {
 		$html = $this->pages_html(
 			array(
 				'google_verdict'  => 'fail',
+				'google_reason'   => 'other', // Not a known key, so the page prints Google's own words (the coverage text).
 				'google_coverage' => '<script>alert(1)</script>',
 				'google_checked'  => '2024-01-01 00:00:00',
 			)
 		);
-		$this->assertStringNotContainsString( '<script>alert(1)', $html );
+		$this->assert_escaped( $html, '<script>alert(1)', '&lt;script&gt;alert(1)&lt;/script&gt;' );
 	}
 
 	public function test_google_canonicals_are_escaped(): void {
@@ -157,9 +158,10 @@ class EscapingTest extends WP_UnitTestCase {
 		$_GET['orderby'] = '<img src=x onerror=1>';
 		$_GET['order']   = '<b>';
 		$query           = Screen::query();
-		$this->assertStringNotContainsString( '<', $query['s'] );
-		$this->assertStringNotContainsString( '<', $query['orderby'] );
-		$this->assertStringNotContainsString( '<', $query['order'] );
+		// The exact sanitised values, not only "no tag": sanitize_text_field() keeps the text outside the tags.
+		$this->assertSame( '">', $query['s'] );
+		$this->assertSame( '', $query['orderby'] ); // Not a sortable key, so the table uses its default order.
+		$this->assertSame( '', $query['order'] );
 		$html = $this->pages_html( array(), $query );
 		$this->assertStringNotContainsString( '<script>alert(1)', $html );
 		$this->assertStringNotContainsString( '<img src=x', $html );
@@ -170,6 +172,11 @@ class EscapingTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( '"><script>1', $html );
 		$this->assertStringNotContainsString( '"><b>', $html );
 		$this->assertStringNotContainsString( '"><i>', $html );
+		// Positive: the three filter selects still render, and no option is selected for a value that is not in the list.
+		$this->assertStringContainsString( 'name="local" id="perfindex-local"', $html );
+		$this->assertStringContainsString( 'name="google" id="perfindex-google"', $html );
+		$this->assertStringContainsString( 'name="subtype" id="perfindex-subtype"', $html );
+		$this->assertStringNotContainsString( "selected='selected'", $html );
 	}
 
 	public function test_google_tab_prints_the_email_and_property_escaped(): void {
