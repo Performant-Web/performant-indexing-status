@@ -37,7 +37,7 @@ test.describe( 'Org pain suite: no email', () => {
 
 		await setPluginStatus( requestUtils, 'active' );
 		await mainFlow( { browser, page, admin, editor, requestUtils } );
-		expect( OUR_SCREEN ).not.toBeNull();
+		await expect( page.getByRole( 'heading', { name: 'Indexing Status', exact: true } ) ).toBeVisible();
 
 		await page.goto( tabUrl( 'indexnow' ) );
 		const toggle = page.locator( '.perfindex-switch' );
