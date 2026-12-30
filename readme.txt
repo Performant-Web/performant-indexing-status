@@ -1,4 +1,5 @@
 === Performant Indexing Status ===
+Contributors: performantweb
 Tags: indexnow, google index, search console, noindex, seo
 Requires at least: 6.8
 Tested up to: 7.2
