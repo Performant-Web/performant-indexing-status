@@ -54,7 +54,7 @@ jobs:
     steps:
       - id: plan
         if: github.event_name == 'schedule'
-        uses: Performant-Web/ci/.github/actions/ci-plan@f4073ee303664cdd5a716dfd2923e2cfee0e6ff5 # main 2027-01-01 (ci#101: plugins stay active for e2e)
+        uses: Performant-Web/ci/.github/actions/ci-plan@55570fa7457e5d1223d86e867949dd19e76970c9 # main 2027-01-01 (ci#101: plugins stay active for e2e)
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.plan.outputs.mode != 'skip'
