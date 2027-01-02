@@ -65,14 +65,39 @@ jobs:
         if: steps.plan.outputs.mode != 'skip'
         run: .github/scripts/dev-image.sh "$DEV_IMAGE_TAG" "$DB_IMAGE"
 
+      # Its own limit, under the job's: a hang then fails this step, and the
+      # steps below still run and say where it stopped.
       - name: bin/dev up, then bin/check --full
         id: check
         if: steps.plan.outputs.mode != 'skip'
+        timeout-minutes: 30
         run: |
           set -o pipefail
           bin/dev up 2>&1 | tail -n 3 | tee /tmp/check.txt
           bin/check --full | tee -a /tmp/check.txt
           { echo '### bin/check --full'; echo; echo '```'; cat /tmp/check.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      # The failing checks' own words, where a developer run can read them: this
+      # log, the run's summary and the issue. The check-logs artifact can't be
+      # fetched from the agent's sandbox (factory#1178, 2027-01-02).
+      - name: Failure details
+        if: failure() && steps.plan.outputs.mode != 'skip'
+        run: |
+          : > /tmp/details.txt
+          for f in .check-logs/*.log; do
+            [ -f "$f" ] || continue
+            grep -n -A18 -E '^ *[0-9]+\) |PHP Fatal error' "$f" | head -n 120 > /tmp/block.txt || true
+            if [ -s /tmp/block.txt ]; then { echo "== $f"; cat /tmp/block.txt; } >> /tmp/details.txt; fi
+          done
+          if [ ! -s /tmp/details.txt ]; then
+            newest=""
+            for f in .check-logs/*.log; do
+              if [ -f "$f" ] && { [ -z "$newest" ] || [ "$f" -nt "$newest" ]; }; then newest="$f"; fi
+            done
+            if [ -n "$newest" ]; then { echo "== $newest (no failure block found; its last lines)"; tail -n 40 "$newest"; } >> /tmp/details.txt; fi
+          fi
+          head -n 300 /tmp/details.txt | cut -c1-400
+          { echo '### Failure details'; echo; echo '~~~'; head -n 300 /tmp/details.txt | cut -c1-400; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Stack output on failure
         if: failure()
@@ -104,7 +129,14 @@ jobs:
           STATUS: ${{ job.status }}
         run: |
           mkdir -p /tmp/leg
-          { echo "$STATUS"; grep -E '^(FAIL|PASS|SKIP|bin/check)' /tmp/check.txt 2>/dev/null | head -n 30 || true; } > "/tmp/leg/$LEG.txt"
+          {
+            echo "$STATUS"
+            grep -E '^(FAIL|PASS|SKIP|bin/check)' /tmp/check.txt 2>/dev/null | head -n 30 || true
+            if [ -s /tmp/details.txt ]; then
+              echo; echo "Failure details (the job's \"Failure details\" step has up to 300 lines):"
+              head -n 80 /tmp/details.txt | cut -c1-300 | tr '`' "'"
+            fi
+          } > "/tmp/leg/$LEG.txt"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.plan.outputs.mode != 'skip'
@@ -146,7 +178,7 @@ jobs:
             exit 0
           fi
           tick='`'
-          body="The nightly ${tick}bin/check --full${tick} failed on ${tick}main${tick}. Run: $RUN_URL (logs in its check-logs artifacts)"
+          body="The nightly ${tick}bin/check --full${tick} failed on ${tick}main${tick}. Run: $RUN_URL. Each failing job has a \"Failure details\" step with the failing checks' own text; the whole logs are in its check-logs artifacts."
           for f in legs/*.txt; do
             [ -f "$f" ] || continue
             [ "$(head -n1 "$f")" = success ] && continue
