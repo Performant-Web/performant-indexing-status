@@ -59,6 +59,8 @@ class LifecycleTest extends WP_UnitTestCase {
 	}
 
 	public function tear_down() {
+		global $wpdb;
+		$wpdb->query( 'ROLLBACK' ); // DROP TABLE commits: undo this test's writes first, or they leak into later tests.
 		$this->drop_table();
 		delete_option( Lifecycle::VERSION_OPTION );
 		delete_option( Status::STATE_OPTION );

@@ -42,6 +42,7 @@ class ScreenTest extends WP_UnitTestCase {
 	 */
 	public function tear_down() {
 		global $wpdb;
+		$wpdb->query( 'ROLLBACK' ); // DROP TABLE commits: undo this test's writes first, or they leak into later tests.
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . Lifecycle::table() );
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . Lifecycle::log_table() );
 		delete_option( Lifecycle::VERSION_OPTION );
@@ -372,7 +373,9 @@ class ScreenTest extends WP_UnitTestCase {
 	private function google_cell( array $google ): string {
 		global $wpdb;
 		$this->seed( 1 );
-		$wpdb->update( Lifecycle::table(), $google, array( 'object_type' => 'post' ) );
+		if ( $google ) { // wpdb on WordPress 6.8 sends an empty SET to the database.
+			$wpdb->update( Lifecycle::table(), $google, array( 'object_type' => 'post' ) );
+		}
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
 		ob_start();
 		( new PagesTable( array() ) )->render();

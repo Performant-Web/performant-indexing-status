@@ -56,6 +56,7 @@ class UrlsTest extends WP_UnitTestCase {
 	 */
 	public function tear_down() {
 		global $wpdb;
+		$wpdb->query( 'ROLLBACK' ); // DROP TABLE commits: undo this test's writes first, or they leak into later tests.
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . Lifecycle::table() );
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . Lifecycle::log_table() );
 		delete_option( Lifecycle::VERSION_OPTION );
@@ -330,6 +331,7 @@ class UrlsTest extends WP_UnitTestCase {
 	public function test_an_http_home_url_is_tracked_as_http(): void {
 		update_option( 'home', 'http://example.org' );
 		update_option( 'siteurl', 'http://example.org' );
+		$this->set_permalink_structure( '/%postname%/' ); // It relied on a structure other tests leaked.
 		$id = $this->make( 'post', 'publish', '', 'plain-http' );
 		$this->assertSame( 'http://example.org/plain-http/', untrailingslashit( get_permalink( $id ) ) . '/' );
 		$rows = $this->rows( "object_type = 'post'" );

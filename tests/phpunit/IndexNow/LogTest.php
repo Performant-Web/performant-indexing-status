@@ -31,6 +31,7 @@ class LogTest extends WP_UnitTestCase {
 
 	public function tear_down() {
 		global $wpdb;
+		$wpdb->query( 'ROLLBACK' ); // DROP TABLE commits: undo this test's writes first, or they leak into later tests.
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . Lifecycle::log_table() );
 		delete_option( Lifecycle::VERSION_OPTION );
 		parent::tear_down();

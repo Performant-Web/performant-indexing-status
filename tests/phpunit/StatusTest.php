@@ -46,6 +46,7 @@ class StatusTest extends WP_UnitTestCase {
 	public function tear_down() {
 		global $wpdb;
 		remove_all_filters( 'perfindex_max_urls' );
+		$wpdb->query( 'ROLLBACK' ); // DROP TABLE commits: undo this test's writes first, or they leak into later tests.
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . Lifecycle::table() );
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . Lifecycle::log_table() );
 		delete_option( Lifecycle::VERSION_OPTION );
