@@ -65,6 +65,7 @@ class InventoryJobTest extends WP_UnitTestCase {
 	 */
 	public function tear_down() {
 		global $wpdb;
+		$wpdb->query( 'ROLLBACK' ); // DROP TABLE commits: undo this test's writes first, or they leak into later tests.
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . Lifecycle::table() );
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . Lifecycle::log_table() );
 		delete_option( Lifecycle::VERSION_OPTION );
@@ -190,6 +191,9 @@ class InventoryJobTest extends WP_UnitTestCase {
 	public function test_full_table_takes_newer_posts(): void {
 		add_filter( 'perfindex_max_urls', static fn() => 20 );
 		$old = self::factory()->post->create_many( 20 );
+		// The hooks added rows while the posts were created; replace them with rows at the posts' modified times.
+		global $wpdb;
+		$wpdb->query( 'DELETE FROM ' . Lifecycle::table() );
 		foreach ( $old as $i => $id ) {
 			$gmt = $this->set_modified( $id, $i );
 			Urls::insert(

@@ -72,6 +72,7 @@ class HttpTest extends WP_UnitTestCase {
 		Http::$pause = null;
 		remove_all_filters( 'pre_http_request' );
 		global $wpdb;
+		$wpdb->query( 'ROLLBACK' ); // DROP TABLE commits: undo this test's writes first, or they leak into later tests.
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . Lifecycle::log_table() );
 		parent::tear_down();
 	}

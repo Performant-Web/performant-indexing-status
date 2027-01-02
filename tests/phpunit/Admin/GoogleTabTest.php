@@ -36,6 +36,7 @@ class GoogleTabTest extends WP_UnitTestCase {
 		Credentials::set_openssl_for_tests( null );
 		delete_option( Credentials::OPTION );
 		delete_option( Credentials::PROPERTY_OPTION );
+		$wpdb->query( 'ROLLBACK' ); // DROP TABLE commits: undo this test's writes first, or they leak into later tests.
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . Lifecycle::table() );
 		$wpdb->query( 'DROP TABLE IF EXISTS ' . Lifecycle::log_table() );
 		delete_option( Lifecycle::VERSION_OPTION );
