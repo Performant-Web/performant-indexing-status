@@ -280,8 +280,7 @@ class LocalCheckJobTest extends WP_UnitTestCase {
 	 * Set the running batch's deadline to now, so time_left() is 0 from here (no sleep).
 	 */
 	private static function expire_batch(): void {
-		$deadlines = new \ReflectionProperty( Jobs::class, 'deadlines' );
-		$deadlines->setAccessible( true );
+		$deadlines = perfindex_accessible( new \ReflectionProperty( Jobs::class, 'deadlines' ) );
 		$deadlines->setValue( null, array( 'local_check' => 0.0 ) );
 	}
 
