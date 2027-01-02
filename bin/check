@@ -247,6 +247,19 @@ e2e_ci_details() {
 	fi
 }
 
+# Screenshot baselines are made on the most-common setup. On any other setup
+# (newest, oldest-supported) WordPress draws the admin a few pixels differently,
+# so Playwright skips the picture comparisons there and still runs every test
+# (factory#1178). .dev.state is what bin/dev up last used.
+snapshot_option() {
+	local tag
+	tag="$(sed -n 's/^DEV_IMAGE_TAG=//p' "${DEV_STATE:-$ROOT/.dev.state}" 2>/dev/null | tail -n1 || true)"
+	case "${tag:-most-common}" in
+	most-common | pr-build) ;;
+	*) echo "--ignore-snapshots" ;;
+	esac
+}
+
 # check_e2e [SPEC...]: Playwright in the stack, as the web server user (Chrome's
 # sandbox won't run as root), with Playwright's Chromium and its sandbox on
 # (compose.yaml's seccomp profile lets it make its namespaces).
@@ -265,7 +278,7 @@ check_e2e() {
 		chown -R www-data:www-data /var/www/html/wp-content/mu-plugins /var/www/html/wp-content/uploads &&
 		runuser -u www-data -- env HOME=/tmp/perfcron-e2e WP_ARTIFACTS_PATH=/tmp/perfcron-e2e \
 			WP_BASE_URL=\"\$(runuser -u www-data -- wp option get home)\" PERFINDEX_WP_ROOT=/var/www/html PERFCRON_BROWSER_CHANNEL=chromium \
-			node_modules/.bin/playwright test --reporter=list ${CI:+--retries=1} ${E2E_OPTIONS:-} $specs"
+			node_modules/.bin/playwright test --reporter=list ${CI:+--retries=1} ${E2E_OPTIONS:-} $(snapshot_option) $specs"
 	counts="$(grep -E '^ *[0-9]+ (passed|failed|flaky|skipped)' "$LOGS/playwright.log" | sed 's/^ *//; s/ (.*//' | paste -sd, - | sed 's/,/, /g' || true)"
 	e2e_ci_details
 	if [ "$STATUS" = 0 ]; then
