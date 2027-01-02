@@ -171,7 +171,7 @@ class CliTest extends WP_UnitTestCase {
 	 * @return array<int, array<int, string|null>>
 	 */
 	private function csv(): array {
-		return array_map( 'str_getcsv', array_values( array_filter( explode( "\n", WP_CLI::$lines[0] ) ) ) );
+		return array_map( static fn( $line ) => str_getcsv( $line, ',', '"', '' ), array_values( array_filter( explode( "\n", WP_CLI::$lines[0] ) ) ) );
 	}
 
 	public function test_check_runs_both_jobs_and_prints_the_counts(): void {
